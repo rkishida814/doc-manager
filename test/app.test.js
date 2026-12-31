@@ -72,6 +72,10 @@ test('作る → 書く → 保存 → 版の差分 → 戻す', async () => {
   v = A.ed().view;
   assert.equal(S.p.isDirty(), true);
 });
+test('キーの表記は、Mac 以外では Ctrl・Alt・Shift', async () => {
+  const { keys } = await import('../web/ui.js');
+  assert.equal(keys('保存（⌘S）', false), '保存（Ctrl+S）'); assert.equal(keys('⌘⌥M ⌘⇧E', false), 'Ctrl+Alt+M Ctrl+Shift+E'); assert.equal(keys('⌘S', true), '⌘S');
+});
 test('選択パネル・見出し・コメント・返信・対応付け・AI', async () => {
   select('scaffold'); await wait();
   assert.ok($('.tools.on')); assert.ok($('.tb-extra').hidden);

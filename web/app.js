@@ -1,4 +1,4 @@
-import { h, toast, guard, dialog, ask, when, download } from './ui.js';
+import { h, toast, guard, dialog, ask, when, download, keys } from './ui.js';
 import { GitHubStore, LocalStore } from './store.js';
 import { Project, newProjectFiles, NO_MESSAGE } from './project.js';
 import { ALIGNS, CELL, styleOf, eachFormat, refresh } from './format.js';
@@ -229,7 +229,7 @@ function drawTabs() {
     drawTabs();
     changed();
   });
-  ui.tabs.replaceChildren(...S.p.meta.docs.map((d) => h('button', { class: d.id === S.cur ? 'on' : '', onclick: () => { if (d.id !== S.cur || S.hist) show(d.id); }, ondblclick: edit(d), title: 'ダブルクリックで名前の変更・削除（切り替え：⌘⌥← →）' }, d.title)));
+  ui.tabs.replaceChildren(...S.p.meta.docs.map((d) => h('button', { class: d.id === S.cur ? 'on' : '', onclick: () => { if (d.id !== S.cur || S.hist) show(d.id); }, ondblclick: edit(d), title: keys('ダブルクリックで名前の変更・削除（切り替え：⌘⌥← →）') }, d.title)));
 }
 function applyStyle(el, given) {
   const st = styleOf(given);
@@ -314,7 +314,7 @@ function tocPanel(box) {
     h('h3', {}, '目次'),
     hs.length ? hs.map((x, i) => h('button.item', { class: i === k ? 'on' : '', style: `padding-left:${8 + Math.min(x.depth, 8) * 14}px`, title: S.p.levels.find((l) => l.id === x.lv)?.name || '', onclick: () => go(i) }, x.text))
       : h('p.note', {}, '見出しなし'),
-    $from.depth > 1 ? null : [h('h3', {}, '選択中の段落のレベル'), h('div.row', {}, levelNames().map(([v, name], i) => h('button', { class: v === lv ? 'on' : '', title: i < 10 ? `⌘⌥${i}` : '', onclick: () => { cmd(setLevel(v)); box.redraw(); } }, name)))],
+    $from.depth > 1 ? null : [h('h3', {}, '選択中の段落のレベル'), h('div.row', {}, levelNames().map(([v, name], i) => h('button', { class: v === lv ? 'on' : '', title: i < 10 ? keys(`⌘⌥${i}`) : '', onclick: () => { cmd(setLevel(v)); box.redraw(); } }, name)))],
     h('div.row', { style: 'margin-top:10px' }, h('button', { onclick: guard(editLevels) }, 'レイアウトレベルの設定…')),
   ];
 }
@@ -336,7 +336,7 @@ function drawToc(now) {
   ui.toc.replaceChildren(
     ...(hs.length ? hs.map((x, i) => h('div.tocrow', { class: i === k ? 'on' : '', style: `padding-left:${Math.min(x.depth, 6) * 14}px` },
       h('button.item', { onclick: () => { e.scrollTo(x.pos); const { el } = S.eds.get(S.cur), d = e.view.nodeDOM(x.pos); el.scrollTop += d.getBoundingClientRect().top - el.getBoundingClientRect().top - 60; tocPick = { id: x.id, at: Date.now() }; drawToc(true); } }, x.text),
-      h('span.toc-acts', {}, shift(x, -1, '←', 'レベルを上げる'), shift(x, 1, '→', 'レベルを下げる'), h('button.plain', { title: '見出しを解除（本文に戻す）', 'aria-label': `「${x.text}」の見出しを解除`, onclick: () => { put(x.id, null); toast('見出しを解除（文章は残存、取り消しは ⌘Z）'); e.view.focus(); } }, '×'))))
+      h('span.toc-acts', {}, shift(x, -1, '←', 'レベルを上げる'), shift(x, 1, '→', 'レベルを下げる'), h('button.plain', { title: '見出しを解除（本文に戻す）', 'aria-label': `「${x.text}」の見出しを解除`, onclick: () => { put(x.id, null); toast(keys('見出しを解除（文章は残存、取り消しは ⌘Z）')); e.view.focus(); } }, '×'))))
       : [h('p.note', {}, '見出しなし。段落を選択し、下の「選択中の段落」でレベルを設定。')]),
     h('div.side-foot', {}, $from.depth === 1 && h('label.line', {}, '選択中の段落', choose(levelNames(), $from.parent.type.name === 'heading' ? $from.parent.attrs.lv : null, '選択中の段落のレベル', (lv) => { cmd(setLevel(lv)); drawToc(true); })),
       h('button', { onclick: guard(editLevels) }, 'レイアウトレベルの設定…')));
@@ -448,7 +448,7 @@ function savePanel(box) {
   })();
   return [
     msg,
-    h('div.row', { style: 'margin-top:8px' }, h('button.main.grow', { onclick: go }, '保存（⌘S）'),
+    h('div.row', { style: 'margin-top:8px' }, h('button.main.grow', { onclick: go }, keys('保存（⌘S）')),
       h('button', { class: S.diff && !S.hist ? 'on' : '', onclick: () => { const past = S.hist; if (past) closeHistory(); setDiff(past ? true : !S.diff); box.redraw(); } }, '差分を表示')),
     h('h3', {}, `「${meta().title}」の版`), list,
   ];
@@ -515,7 +515,7 @@ async function openHistory(i) {
     closeHistory();
     ed().replace(text);
     p.pointBase[doc] = docText(ed().doc); // 戻した文章は、書いた量に数えない
-    toast('この版の内容を復元（取り消しは ⌘Z、確定は保存）', 7000);
+    toast(keys('この版の内容を復元（取り消しは ⌘Z、確定は保存）'), 7000);
   };
   const paint = () => {
     const show2 = S.hist.on && base;
@@ -677,8 +677,8 @@ function placeTools(x, y) {
   } }, '⠿');
   const more = h('button.tb-more', { title: '配置・段落・フォント・レベル・コメント・引用など', 'aria-expanded': String(Boolean(S.more)), onclick: () => { S.more = !S.more; extra.hidden = !S.more; more.setAttribute('aria-expanded', String(S.more)); place(); } }, '詳細');
   const main = h('div.tb-row.tb-main', {}, grip,
-    mk(h('b', {}, 'B'), M.b, '太字（⌘B）'), mk(h('i', {}, 'I'), M.i, '斜体（⌘I）'), mk(h('u', {}, 'U'), M.u, '下線（⌘U）'),
-    mk(h('span', {}, 'x', h('sup', {}, '2')), M.sup, '上付き（⌘.）'), mk(h('span', {}, 'x', h('sub', {}, '2')), M.sub, '下付き（⌘,）'), colorBox, more,
+    mk(h('b', {}, 'B'), M.b, keys('太字（⌘B）')), mk(h('i', {}, 'I'), M.i, keys('斜体（⌘I）')), mk(h('u', {}, 'U'), M.u, keys('下線（⌘U）')),
+    mk(h('span', {}, 'x', h('sup', {}, '2')), M.sup, keys('上付き（⌘.）')), mk(h('span', {}, 'x', h('sub', {}, '2')), M.sub, keys('下付き（⌘,）')), colorBox, more,
     h('button.tb-close', { title: '折りたたみ（鉛筆に乗せると再表示）', 'aria-label': '折りたたみ', onclick: () => fold(true) }, '×'));
   const extra = h('div.tb-extra', { hidden: !S.more },
     h('div.tb-row', {}, ALIGNS.map(([a, t2]) => align(a, t2)), sep(), btn([icon(ICONS.para), h('span.tb-name', {}, '段落')], '段落の設定', () => { S.para = !S.para; para.hidden = !S.para; drawPara(); place(); }, S.para)), para,
@@ -687,7 +687,7 @@ function placeTools(x, y) {
     $from.depth > 1 ? '' : h('div.tb-row', {}, h('span.tb-label', {}, 'レベル'), h('span.tb-sel.level', {}, h('select', { title: 'レイアウトレベル', 'aria-label': 'レイアウトレベル', onchange: (ev) => { if (ev.target.value === '+') { placeTools(); guard(editLevels)(); } else cmd(setLevel(ev.target.value || null)); } },
       levelNames().map(([v, name]) => h('option', { value: v ?? '', selected: v === lv }, name)), h('option', { value: '+' }, 'レベルの設定…')))), // 表の中では、見出しにできない
     h('div.tb-row.tb-acts', {},
-      act('comment', 'コメント', '選択範囲にコメント（⌘⌥M）', () => newComment()), act('cite', '引用', '文献の引用を挿入（⌘⇧E）', guard(insertCite)),
+      act('comment', 'コメント', keys('選択範囲にコメント（⌘⌥M）'), () => newComment()), act('cite', '引用', keys('文献の引用を挿入（⌘⇧E）'), guard(insertCite)),
       act('link', S.linking && S.linking.doc !== S.cur ? 'ここに紐付け' : '紐付け', '別の文書の対応箇所と紐付け', guard(linkPassage)), act('ai', 'AI', '選択段落と目次を AI 用にコピー', guard(copyForAI))));
   box.replaceChildren(h('span.tb-pen', { title: '書式' }, icon(ICONS.pen)), main, extra);
   const shown = box.classList.contains('on');
@@ -724,7 +724,7 @@ function newComment() {
   if (from === to) { toast('コメントの対象となる文字を選択してください'); return; }
   hideTools();
   setComments(true);
-  const e = ed(), doc = S.cur, snap = e.doc, box = h('textarea', { rows: 3, placeholder: 'コメント（⌘Enter で確定）', onkeydown: (k) => { if (k.key === 'Enter' && (k.metaKey || k.ctrlKey)) add(); } });
+  const e = ed(), doc = S.cur, snap = e.doc, box = h('textarea', { rows: 3, placeholder: keys('コメント（⌘Enter で確定）'), onkeydown: (k) => { if (k.key === 'Enter' && (k.metaKey || k.ctrlKey)) add(); } });
   const add = () => {
     const text = box.value.trim();
     if (!text) return;
@@ -749,7 +749,7 @@ function drawComments() {
   const doc = S.cur, list = S.p.comments.get(doc) || [], at = ed().marksOf('comment');
   const done = () => { S.p.draftSoon(); status(); drawComments(); };
   const card = (c) => {
-    const box = h('textarea', { rows: 1, placeholder: '返信（⌘Enter で確定）', onkeydown: (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) reply(); } });
+    const box = h('textarea', { rows: 1, placeholder: keys('返信（⌘Enter で確定）'), onkeydown: (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) reply(); } });
     const reply = () => {
       const text = box.value.trim();
       if (!text) return;

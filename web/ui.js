@@ -1,4 +1,7 @@
 // 画面の小さな部品
+const MAC = /Mac|iP(hone|[oa]d)/.test(navigator.platform); // 編集部品（ProseMirror）と同じ見分け方
+// キーの表記。Mac 以外では ⌘S → Ctrl+S、⌘⌥M → Ctrl+Alt+M
+export const keys = (text, mac = MAC) => (mac ? text : text.replaceAll('⌘', 'Ctrl+').replaceAll('⌥', 'Alt+').replaceAll('⇧', 'Shift+'));
 export function h(tag, props = {}, ...kids) {
   const [name, ...cls] = tag.split('.');
   const e = document.createElement(name || 'div');

@@ -22,7 +22,7 @@ w.HTMLDialogElement.prototype.showModal = function f() { this.open = true; };
 w.HTMLDialogElement.prototype.close = function f() { this.open = false; };
 
 const A = await import('../web/app.js');
-const { TextSelection } = await import('../web/vendor/pm.js');
+const { TextSelection, undo } = await import('../web/vendor/pm.js');
 const { LocalStore, Conflict } = await import('../web/store.js');
 const { idb } = await import('../web/idb.js');
 const { newProjectFiles } = await import('../web/project.js');
@@ -106,6 +106,20 @@ test('選択パネル・見出し・コメント・返信・対応付け・AI', 
   assert.match(hover('read').textContent, /500 文字／分/s);
   assert.match(hover('format').textContent, /文書全体.*Times New Roman/s);
   A.startReading(); assert.ok(S.reader); w.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape' })); assert.equal(S.reader, null);
+});
+test('コメントの対象を消して書き直しても、コメントが残る', async () => {
+  const id = S.p.addDoc('書き直し'); A.show(id); type('Before target words after.');
+  const e = A.ed(), text = () => S.p.text(id), go = (s, insert) => { select(s); const { from, to } = e.view.state.selection; e.view.dispatch(insert ? e.view.state.tr.insertText(insert, from, to) : e.view.state.tr.delete(from, to)); };
+  select('target words'); { const { from, to } = e.view.state.selection; S.p.comments.get(id).push({ id: 'cz', author: 'AI', at: '', text: '直す', replies: [] }); e.addMark('comment', 'cz', from, to); }
+  const c = S.p.comments.get(id)[0], marked = () => [...e.view.dom.querySelectorAll('[data-c=cz]')].map((x) => x.textContent).join('');
+  go('target words'); assert.equal(marked(), ''); assert.ok(c.spot.b); // 消した：場所を覚える
+  type('new'); type(' text'); assert.equal(marked(), 'new text'); assert.equal(c.spot, undefined); // 書いた文章に引き継ぐ
+  e.view.dispatch(e.view.state.tr.setSelection(TextSelection.create(e.doc, 1))); type('X'); assert.equal(marked(), 'new text'); // 別の場所は対象外
+  go('new text', 'again'); assert.equal(marked(), 'again'); // 選んで打ち替え
+  await wait(600); go('again'); assert.match(text(), /Before\s+after/); undo(e.view.state, e.view.dispatch.bind(e.view));
+  assert.equal(marked(), 'again'); // 取り消しで元どおり
+  e.removeMark('comment', 'cz'); assert.equal(marked(), ''); type('Y'); assert.equal(marked(), ''); // コメントの削除では、付け直さない
+  S.p.removeDoc(id); A.show('manuscript');
 });
 test('文献の引用と番号、文献リスト', async () => {
   S.p.library.set('x1', { id: 'x1', title: 'Alpha', issued: { 'date-parts': [[2020]] } });

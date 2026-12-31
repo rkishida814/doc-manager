@@ -3,6 +3,7 @@ import { EditorState, EditorView, Plugin, Decoration, DecorationSet, history, un
 import { schema, parseDoc, fontCSS } from './schema.js';
 import { formatPlugin } from './format.js';
 import { diffPlugin } from './diff.js';
+import { anchorPlugin, anchorKey, markAnchors, lostSpots } from './anchor.js';
 import { newId, depthOf } from '../src/core/blocks.js';
 import { citeText, refText } from './cite.js';
 
@@ -63,7 +64,7 @@ export const setLevel = (lv) => (state, dispatch) => {
 const enter = chainCommands(newlineInCode, createParagraphNear, liftEmptyBlock, splitBlockAs((n, atEnd) => (atEnd && n.type.name === 'paragraph' ? { type: n.type, attrs: { ...n.attrs, id: null } } : null)));
 
 export class Editor {
-  // host: { library(): Map, format(): { style, levels }, onChange(editor), onSelect(editor), editable(): bool, keys }
+  // host: { library(): Map, format(): { style, levels }, onChange(editor), onSelect(editor), editable(): bool, spots(): 対象の無いコメントの場所, keys }
   constructor(mount, text, host) {
     this.host = host;
     this.cites = new Set();
@@ -79,13 +80,14 @@ export class Editor {
       ...host.keys,
     };
     this.view = new EditorView(mount, {
-      state: EditorState.create({ doc: parseDoc(text), plugins: [history(), keymap(keys), keymap(baseKeymap), idPlugin, herePlugin, formatPlugin(() => host.format(), fontCSS), diffPlugin()] }),
+      state: EditorState.create({ doc: parseDoc(text), plugins: [history(), keymap(keys), keymap(baseKeymap), idPlugin, herePlugin, formatPlugin(() => host.format(), fontCSS), diffPlugin(), anchorPlugin(host.spots?.())] }),
       editable: () => host.editable(),
       attributes: { spellcheck: 'false' },
       nodeViews: { cite: (n) => this.citeView(n), bibliography: () => this.bibView() },
       dispatchTransaction: (tr) => {
         const before = this.view.state;
         this.view.updateState(before.apply(tr));
+        if (tr.docChanged) markAnchors(this.view);
         if (tr.docChanged) { this.renumber(); host.onChange?.(this); }
         if (tr.docChanged || !before.selection.eq(this.view.state.selection)) host.onSelect?.(this);
       },
@@ -137,7 +139,7 @@ export class Editor {
     if (over > 0) { ea += over; eb += over; }
     const tr = this.view.state.tr.replace(a, ea, next.slice(a, eb));
     // 途中で切った置き換えが、ブロックの作りを変えてしまう場合は、全体を入れ替える
-    this.view.dispatch((tr.doc.eq(next) ? tr : this.view.state.tr.replaceWith(0, cur.content.size, next.content)).setMeta('addToHistory', undoable));
+    this.view.dispatch((tr.doc.eq(next) ? tr : this.view.state.tr.replaceWith(0, cur.content.size, next.content)).setMeta('addToHistory', undoable).setMeta('bulk', true));
   }
   headings() {
     const out = [], { levels } = this.host.format();
@@ -153,10 +155,12 @@ export class Editor {
     });
     return out;
   }
+  lostSpots() { return lostSpots(this.view.state); } // 対象の文章が無いコメントの場所
   removeMark(name, id) {
     const tr = this.view.state.tr;
     this.doc.descendants((n, pos) => { for (const m of n.marks) if (m.type.name === name && m.attrs.id === id) tr.removeMark(pos, pos + n.nodeSize, m); });
-    if (tr.docChanged) this.view.dispatch(tr);
+    if (name === 'comment') tr.setMeta(anchorKey, { drop: id });
+    this.view.dispatch(tr);
   }
   addMark(name, id, from, to) { this.view.dispatch(this.view.state.tr.addMark(from, to, schema.marks[name].create({ id }))); }
   scrollTo(pos, flash = true) {

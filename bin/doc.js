@@ -189,7 +189,7 @@ const run = {
       if (c.resolved && args[0] !== 'all') continue;
       const b = d.blocks.find((x) => x.val.includes(`data-c="${c.id}"`));
       const q = [...(b?.val || '').matchAll(new RegExp(`<span data-c="${c.id}">(.*?)</span>`, 'g'))].map((m) => m[1]).join('');
-      console.log(`(${c.id}) ${d.title} [${b?.id || '本文から消えた箇所'}]「${plainOf(q)}」\n  ${c.author}：${c.text}${(c.replies || []).map((r) => `\n    ${r.author}：${r.text}`).join('')}`);
+      console.log(`(${c.id}) ${d.title} [${b?.id || (c.spot ? `${c.spot.b}（対象の文章は削除済み）` : '本文から消えた箇所')}]「${plainOf(q)}」\n  ${c.author}：${c.text}${(c.replies || []).map((r) => `\n    ${r.author}：${r.text}`).join('')}`);
     }
   },
   comment() {

@@ -1,16 +1,16 @@
-// カーソルを 0.3 秒止めると、すぐ近くに出るアイコン（スライドクリエイターの zoom-pop.js と同じ動き）。
-// 乗せるとボタンの並びに開き、ボタンに乗せるとパネルが出る。40 px より離れる・押す・キーを打つと消える
+// カーソルを 0.3 秒止めると、すぐ近くに出るアイコン（スライドクリエイターの zoom-pop.js を基にした動き）。
+// 乗せるとボタンの並びに開き、ボタンに乗せるとパネルが出る。離れる・押す・キーを打つと、すぐに消える
 import { h } from './ui.js';
 
 const WAIT = 300; // 止めてから出すまで（ミリ秒）
 const STILL = 3; // この距離（px）までの揺れは、止まっているとみなす
-const AWAY = 40; // アイコンからこの距離（px）より離れたら消す
-const CLOSE = 500; // 離れて折りたたんだあと、カーソルが遠くにあるときに消すまで（ミリ秒）
-const SWITCH = 120; // ボタンに乗せてからパネルを出すまで（ミリ秒）。通り過ぎただけでは出さない
+const AWAY = 28; // アイコンからこの距離（px）より離れたら消す
+const CLOSE = 120; // パネルから離れて消すまで（ミリ秒）。角を少し横切っただけでは消さない
+const FIRST = 200, SWITCH = 80; // ボタンに乗せてからパネルを出すまで（ミリ秒）。最初の 1 枚は、通り過ぎただけでは出さない
 const GAP = 14, SIZE = 28;
 
 // host: アイコンを置く要素、area(): 出してよい範囲の要素、avoid(): 重ねない要素、
-// defs: [{ icon, title, side: -1 左 | 1 右, below, bar?: 要素（アイコンの隣に開く）, onopen?, items: [{ name, title, icon, panel?(box), click? }] }]
+// defs: [{ icon, title, side: -1 左 | 1 右, below, bar?: 要素（アイコンの隣に開く。そのときボタンは、アイコンの下に縦に並ぶ）, onopen?, items: [{ name, title, icon, panel?(box), click? }] }]
 export function createPops(host, { area, avoid, defs }) {
   const off = new window.AbortController(), on = (t, k, f, o) => t.addEventListener(k, f, { signal: off.signal, ...o });
   let last = null, target = null, ready = false, folded = false, dragging = false, waiting, closing, switching;
@@ -18,12 +18,12 @@ export function createPops(host, { area, avoid, defs }) {
 
   const pops = defs.map((d) => {
     const bar = h('span.zp-bar'), el = h('div.zp', { hidden: true, class: d.bar ? 'keep' : '' }, h('span.zp-icon', { title: d.title }, d.icon), d.bar, bar, h('span.dot', { hidden: true }));
-    const p = { d, el, cur: null, panel: null };
+    const p = { d, el, btns: bar, cur: null, panel: null };
     for (const x of d.items) {
-      const btn = h('button', { type: 'button', title: x.title, 'aria-label': x.title, 'data-item': x.name }, x.icon), box = { btn };
+      const btn = h('button', { type: 'button', title: x.title, 'aria-label': x.title, 'data-item': x.name }, x.icon, d.bar && h('span', {}, x.title)), box = { btn };
       const it = { ...x, p, btn, box };
       box.redraw = () => { if (p.cur === it) fill(p); };
-      on(btn, 'mouseenter', () => { clearTimeout(switching); if (p.cur !== it) switching = setTimeout(() => showPanel(p, it), SWITCH); });
+      on(btn, 'mouseenter', () => { clearTimeout(switching); if (p.cur !== it) switching = setTimeout(() => showPanel(p, it), p.cur ? SWITCH : FIRST); });
       on(btn, 'mouseleave', () => clearTimeout(switching));
       on(btn, 'click', () => { clearTimeout(switching); if (x.click) { x.click(); hide(); } else showPanel(p, it); });
       items.set(x.name, it);
@@ -69,20 +69,26 @@ export function createPops(host, { area, avoid, defs }) {
     const top = p.panel.scrollTop;
     p.panel.replaceChildren(...[p.cur.panel(p.cur.box)].flat(9).filter((x) => x !== null && x !== undefined && x !== false));
     // ボタンのすぐ下（狭ければ上）に、画面からはみ出さないように置く
+    if (p.d.bar) { beside(p, top); return; }
     const r = p.el.getBoundingClientRect(), below = window.innerHeight - r.bottom - 10, above = r.top - 10, up = below < 340 && above > below, w = p.panel.offsetWidth;
     Object.assign(p.panel.style, { top: up ? 'auto' : '100%', bottom: up ? '100%' : 'auto', maxHeight: `${Math.min(620, up ? above : below)}px`, left: `${Math.max(8, Math.min(window.innerWidth - 8 - w, r.left)) - r.left - p.el.clientLeft}px` });
     p.panel.scrollTop = top;
+  }
+  // 縦に並ぶボタンの横に置く。ボタンの間を上下に動くとき、パネルに触れない
+  function beside(p, top) {
+    const r = p.el.getBoundingClientRect(), b = p.btns.getBoundingClientRect(), s = p.panel, w = s.offsetWidth, right = b.right + w <= window.innerWidth - 8, up = p.el.classList.contains('up');
+    s.style.maxHeight = `${Math.min(620, window.innerHeight - 16)}px`;
+    const t = Math.max(8, Math.min(window.innerHeight - 8 - s.offsetHeight, up ? b.bottom - s.offsetHeight : b.top));
+    Object.assign(s.style, { left: `${(right ? b.right - 1 : b.left - w + 1) - r.left - p.el.clientLeft}px`, top: `${t - r.top - p.el.clientTop}px` });
+    s.scrollTop = top;
   }
   function fold(p) {
     if (dragging || held()) return;
     folded = true;
     clearTimeout(closing);
-    // パネルを出しているときは、少し外れただけで閉じないように、待ってから折りたたむ
     closing = setTimeout(() => {
       if (dragging || held() || p.el.matches(':hover')) return;
-      shut(p);
-      folded = false;
-      if (!(last && near(last))) { hide(); arm(); }
+      hide(); // ほかのアイコンも残さない。次に出るのは、また動かして止めたとき
     }, p.panel ? CLOSE : 0);
   }
   function hide() {
@@ -122,6 +128,7 @@ export function createPops(host, { area, avoid, defs }) {
       p.el.classList.remove('open');
       const toLeft = s.sd < 0 ? s.right - w >= 4 : s.left + w > window.innerWidth - 4;
       p.el.classList.toggle('left', toLeft);
+      p.el.classList.toggle('up', Boolean(p.d.bar) && s.bottom + p.d.items.length * 34 + 8 > window.innerHeight);
       Object.assign(p.el.style, { top: `${s.top}px`, left: toLeft ? 'auto' : `${s.left}px`, right: toLeft ? `${document.documentElement.clientWidth - s.right}px` : 'auto' });
     }
   }

@@ -128,10 +128,13 @@ dialog:has(.levels) { width: min(720px, 94vw); }
 .pop input[type=range] { width: 100%; }
 
 /* 文字を選ぶと出るパネル。形と色は、スライドクリエイターの書式パネル（.support）に合わせる */
-.tools { position: fixed; z-index: 40; display: none; width: max-content; background: #fff; border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 4px 16px rgb(0 0 0 / .18); padding: 0 8px 8px; font-size: 14px; }
-.tools.on { display: block; }
+.tools { position: fixed; z-index: 40; display: none; width: max-content; background: #fff; border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 4px 16px rgb(0 0 0 / .18); padding: 5px; font-size: 14px; }
+.tools.on { display: flex; flex-direction: column; } .tools.on.up { flex-direction: column-reverse; }
+.tb-extra { padding: 7px 3px 3px; } .tools.up .tb-extra { padding: 3px 3px 7px; } .tb-extra[hidden] { display: none; } .tb-extra > .tb-row { margin-top: 6px; } .tb-extra > .tb-row:first-child { margin-top: 0; }
 .tools svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-.tb-head { display: flex; align-items: center; gap: 6px; padding: 4px 0; cursor: move; color: var(--muted); font-size: 12px; user-select: none; touch-action: none; }
+.grip { width: 16px; height: 28px; display: inline-flex; align-items: center; justify-content: center; cursor: move; color: var(--muted); user-select: none; touch-action: none; }
+.tools .tb-more { height: 28px; padding: 0 8px; font-size: 13px; } .tb-more::after { content: " ▾"; color: var(--muted); } .tools.up .tb-more::after { content: " ▴"; } .tools .tb-more[aria-expanded=true] { background: #dbe8fb; border-color: #4a7fd6; }
+.tb-name { font: 13px/1 -apple-system, "Hiragino Sans", sans-serif; }
 .tools .tb-close { width: 20px; height: 20px; padding: 0; border: 0; border-radius: 4px; background: transparent; font-size: 16px; line-height: 1; }
 .tools .tb-close:hover { background: #eef0f3; }
 .tb-pen { display: none; width: 26px; height: 26px; align-items: center; justify-content: center; color: var(--muted); cursor: pointer; }

@@ -582,6 +582,7 @@ function placeTools(x, y) {
   const { state } = e.view, { from, to, $from } = state.selection, M = schema.marks;
   if (state.selection.node?.type.name === 'cite') { hideTools(); showCite(e.view.nodeDOM(from)); return; } // 引用を選んだときは、文献を出す
   if (x === undefined && ui.tools.classList.contains('on') && document.activeElement?.closest('.tb-para')) return; // 段落の欄に入力している途中では、作り直さない
+  if (x !== undefined || !ui.tools.classList.contains('on')) S.more = S.para = false; // 選び直したら、詳細は閉じておく
   const st = styleOf(meta().style);
   const btn = (kids, tip, run, on) => h('button.tb', { class: on ? 'on' : '', title: tip, 'aria-label': tip, 'aria-pressed': on ? 'true' : 'false', onclick: run }, kids);
   const mk = (kids, m, tip) => btn(kids, tip, () => cmd(toggleMark(m)), state.doc.rangeHasMark(from, to, m));
@@ -628,38 +629,43 @@ function placeTools(x, y) {
   const sep = () => h('span.tb-sep');
   const act = (ic, name, tip, run) => h('button.tb-act', { title: tip, onclick: run }, icon(ICONS[ic]), name);
   const box = ui.tools;
+  // 太字・斜体などの行（main）を、常にカーソルのすぐそばに置く。詳細（extra）は、その行のカーソルと反対の側に開く
+  const GAP = 12, LEAD = 94; // LEAD: パネルの左端から「I」「U」の間まで
   const place = () => {
-    const [ax, ay] = box.anchor, w = box.offsetWidth, ht = box.offsetHeight;
-    box.style.left = `${Math.max(8, Math.min(window.innerWidth - w - 8, ax - w / 2))}px`;
-    box.style.top = `${ay - ht - 16 > 4 ? ay - ht - 16 : ay + 24}px`;
+    const [ax, ay] = box.anchor, w = box.offsetWidth, ht = box.offsetHeight, folded = box.classList.contains('folded');
+    const row = folded ? ht : ht - extra.offsetHeight, above = ay - GAP - row > 4, top = above ? ay - GAP - row : ay + 24, up = above && top - extra.offsetHeight > 4;
+    box.classList.toggle('up', up);
+    box.style.left = `${Math.max(8, Math.min(window.innerWidth - w - 8, ax - (folded ? w / 2 : LEAD)))}px`;
+    box.style.top = `${Math.max(4, Math.min(window.innerHeight - ht - 4, up ? top - extra.offsetHeight : top))}px`;
   };
   const fold = (on) => { box.classList.toggle('folded', on); place(); };
   box.onmouseenter = () => { if (box.classList.contains('folded')) fold(false); };
-  const head = h('div.tb-head', { onpointerdown: (ev) => {
-    if (ev.button || ev.target.closest('button')) return;
-    const r = box.getBoundingClientRect(), dx = ev.clientX - r.left, dy = ev.clientY - r.top;
-    head.setPointerCapture(ev.pointerId);
-    head.onpointermove = (m) => {
-      const x1 = Math.max(4, Math.min(window.innerWidth - r.width - 4, m.clientX - dx)), y1 = Math.max(5, Math.min(window.innerHeight - r.height - 4, m.clientY - dy));
-      box.anchor = [x1 + r.width / 2, y1 + r.height + 16];
+  const grip = h('span.grip', { title: 'ドラッグで移動', onpointerdown: (ev) => {
+    if (ev.button) return;
+    const r = main.getBoundingClientRect(), dx = ev.clientX - box.getBoundingClientRect().left, dy = ev.clientY - r.top;
+    grip.setPointerCapture(ev.pointerId);
+    grip.onpointermove = (m) => {
+      const x1 = Math.max(8, Math.min(window.innerWidth - box.offsetWidth - 8, m.clientX - dx)), y1 = Math.max(12, Math.min(window.innerHeight - r.height - 12, m.clientY - dy));
+      box.anchor = [x1 + LEAD, y1 + r.height + GAP + 6];
       place();
     };
-    head.onpointerup = head.onpointercancel = () => { head.onpointermove = null; };
-  } }, h('button.tb-close', { title: '折りたたみ（鉛筆に乗せると再表示）', 'aria-label': '折りたたみ', onclick: () => fold(true) }, '×'), h('span.grip', {}, '⠿'), '書式');
-  box.replaceChildren(
-    h('span.tb-pen', { title: '書式' }, icon(ICONS.pen)), head,
-    h('div.tb-row', {},
-      mk(h('b', {}, 'B'), M.b, '太字（⌘B）'), mk(h('i', {}, 'I'), M.i, '斜体（⌘I）'), mk(h('u', {}, 'U'), M.u, '下線（⌘U）'),
-      mk(h('span', {}, 'x', h('sup', {}, '2')), M.sup, '上付き（⌘.）'), mk(h('span', {}, 'x', h('sub', {}, '2')), M.sub, '下付き（⌘,）'),
-      sep(), colorBox, sep(), ALIGNS.map(([a, t2]) => align(a, t2)), btn(icon(ICONS.para), '段落の設定', () => { S.para = !S.para; para.hidden = !S.para; drawPara(); place(); }, S.para)), para,
+    grip.onpointerup = grip.onpointercancel = () => { grip.onpointermove = null; };
+  } }, '⠿');
+  const more = h('button.tb-more', { title: '配置・段落・フォント・レベル・コメント・引用など', 'aria-expanded': String(Boolean(S.more)), onclick: () => { S.more = !S.more; extra.hidden = !S.more; more.setAttribute('aria-expanded', String(S.more)); place(); } }, '詳細');
+  const main = h('div.tb-row.tb-main', {}, grip,
+    mk(h('b', {}, 'B'), M.b, '太字（⌘B）'), mk(h('i', {}, 'I'), M.i, '斜体（⌘I）'), mk(h('u', {}, 'U'), M.u, '下線（⌘U）'),
+    mk(h('span', {}, 'x', h('sup', {}, '2')), M.sup, '上付き（⌘.）'), mk(h('span', {}, 'x', h('sub', {}, '2')), M.sub, '下付き（⌘,）'), colorBox, more,
+    h('button.tb-close', { title: '折りたたみ（鉛筆に乗せると再表示）', 'aria-label': '折りたたみ', onclick: () => fold(true) }, '×'));
+  const extra = h('div.tb-extra', { hidden: !S.more },
+    h('div.tb-row', {}, ALIGNS.map(([a, t2]) => align(a, t2)), sep(), btn([icon(ICONS.para), h('span.tb-name', {}, '段落')], '段落の設定', () => { S.para = !S.para; para.hidden = !S.para; drawPara(); place(); }, S.para)), para,
     h('div.tb-row', {}, h('span.tb-label', {}, 'フォント'),
       pick('font', 'フォント', M.font, 'name', [...LATIN, ...JAPANESE], st.latin), pick('size', 'フォントサイズ', M.size, 'pt', [8, 9, 10, 10.5, 11, 12, 14, 16, 18, 24], st.size), h('span.tb-unit', {}, 'pt')),
     $from.depth > 1 ? '' : h('div.tb-row', {}, h('span.tb-label', {}, 'レベル'), h('span.tb-sel.level', {}, h('select', { title: 'レイアウトレベル', 'aria-label': 'レイアウトレベル', onchange: (ev) => { if (ev.target.value === '+') { placeTools(); guard(editLevels)(); } else cmd(setLevel(ev.target.value || null)); } },
       levelNames().map(([v, name]) => h('option', { value: v ?? '', selected: v === lv }, name)), h('option', { value: '+' }, 'レベルの設定…')))), // 表の中では、見出しにできない
     h('div.tb-row.tb-acts', {},
       act('comment', 'コメント', '選択範囲にコメント（⌘⌥M）', () => newComment()), act('cite', '引用', '文献の引用を挿入（⌘⇧E）', guard(insertCite)),
-      act('link', S.linking && S.linking.doc !== S.cur ? 'ここに紐付け' : '紐付け', '別の文書の対応箇所と紐付け', guard(linkPassage)), act('ai', 'AI', '選択段落と目次を AI 用にコピー', guard(copyForAI))),
-  );
+      act('link', S.linking && S.linking.doc !== S.cur ? 'ここに紐付け' : '紐付け', '別の文書の対応箇所と紐付け', guard(linkPassage)), act('ai', 'AI', '選択段落と目次を AI 用にコピー', guard(copyForAI))));
+  box.replaceChildren(h('span.tb-pen', { title: '書式' }, icon(ICONS.pen)), main, extra);
   const shown = box.classList.contains('on');
   box.classList.add('on');
   if (x === undefined) {

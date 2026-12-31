@@ -70,7 +70,8 @@ test('作る → 書く → 保存 → 版の差分 → 戻す', async () => {
 });
 test('選択パネル・見出し・コメント・返信・対応付け・AI', async () => {
   select('scaffold'); await wait();
-  assert.ok($('.tools.on'));
+  assert.ok($('.tools.on')); assert.ok($('.tb-extra').hidden);
+  click('詳細', $('.tools')); assert.ok(!$('.tb-extra').hidden);
   assert.doesNotMatch($('.tools').textContent, /undefined|object/);
   [...$$('.tools button')].find((b) => b.title.startsWith('下付き')).click();
   assert.match(S.p.text('manuscript'), /<sub>scaffold<\/sub>/);

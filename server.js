@@ -118,7 +118,7 @@ export async function handle(req, res) {
     if (req.headers['x-raw']) init.headers.Accept = 'application/vnd.github.raw+json';
     if (req.method !== 'GET') { init.body = await readBody(req); init.headers['Content-Type'] = 'application/json'; }
     const r = await gh(token, target + u.search, init);
-    return send(res, r.status, Buffer.from(await r.arrayBuffer()), { 'Content-Type': r.headers.get('content-type') || 'application/json' });
+    return send(res, r.status, Buffer.from(await r.arrayBuffer()), { 'Content-Type': r.headers.get('content-type') || 'application/json', 'X-From': 'github' });
   }
 
   if (req.method !== 'GET') return send(res, 405);

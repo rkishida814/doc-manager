@@ -463,15 +463,22 @@ function applyDiff() {
   const v = ed()?.view;
   if (!v) return;
   const saved = S.p.baseText(S.cur), prior = S.prior.get(S.cur), base = S.diff ? prior || saved : null;
-  if (S.diff && !prior && saved && S.p.text(S.cur) === saved) guard(loadPrior)(S.cur);
+  const wait = S.diff && !S.prior.has(S.cur) && saved && S.p.text(S.cur) === saved;
+  if (wait) guard(loadPrior)(S.cur);
   if (base) setBase(v, parseDoc(base)); else if (diffKey.getState(v.state).base) setBase(v, null);
-  drawBanner(S.diff ? [prior ? 'ひとつ前の版との差分' : '最後の保存との差分', jump(() => ed()), h('button', { onclick: () => setDiff(false) }, '非表示')] : null);
+  drawBanner(S.diff ? [wait ? 'ひとつ前の版を読み込み中…' : prior ? 'ひとつ前の版との差分' : '最後の保存との差分', jump(() => ed()), h('button', { onclick: () => setDiff(false) }, '非表示')] : null);
 }
 async function loadPrior(id) {
   const { p } = S, saved = p.baseText(id), path = `docs/${id}.html`;
-  const rows = S.log?.id === id ? S.log.rows : await S.store.log(p.id, path);
-  const text = rows[1] && await S.store.read(p.id, rows[1].sha, path);
-  if (!text || S.p !== p || !S.diff || S.prior.has(id) || p.baseText(id) !== saved || p.text(id) !== saved) return; // 読み込む間に、状態が変わった
+  let text;
+  try {
+    const rows = S.log?.id === id ? S.log.rows : await S.store.log(p.id, path);
+    text = rows[1] ? await S.store.read(p.id, rows[1].sha, path) : ''; // '' は、前の版なし
+  } catch (e) {
+    if (S.p === p && S.diff && !S.prior.has(id) && S.cur === id && !S.hist) setDiff(false); // もう一度押せば、読み直す
+    throw e;
+  }
+  if (S.p !== p || !S.diff || S.prior.has(id) || p.baseText(id) !== saved || p.text(id) !== saved) return; // 読み込む間に、状態が変わった
   S.prior.set(id, text);
   if (S.cur === id && !S.hist && !S.reader) applyDiff();
 }

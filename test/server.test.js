@@ -30,6 +30,7 @@ test('ログインと中継', async () => {
   assert.equal((await go('GET', '/gh/repos/a/b/commits?path=docs%2Fx.html', ck)).code, 200);
   assert.equal(seen.at(-1)[1], 'https://api.github.com/repos/a/b/commits?path=docs%2Fx.html');
   assert.equal(seen.at(-1)[2].Authorization, 'Bearer TOKEN');
+  assert.equal((await go('GET', '/gh/repos/a/b/commits', ck)).h['X-From'], 'github');
   assert.equal((await go('POST', '/gh/repos/a/b/git/trees', ck, '{}')).code, 200);
   assert.equal((await go('PATCH', '/gh/repos/a/b/git/refs/heads/main', ck, '{}')).code, 200);
   for (const [m, u] of [['DELETE', '/gh/repos/a/b'], ['GET', '/gh/user/keys'], ['GET', '/gh/repos/a/b/contents/..%2f..%2fx'], ['PUT', '/gh/repos/a/b/collaborators/z']]) assert.equal((await go(m, u, ck)).code, 403, u);

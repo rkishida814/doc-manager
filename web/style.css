@@ -10,7 +10,7 @@ button:hover:not(:disabled) { background: var(--hover); border-color: #d8c96a; }
 button:disabled { opacity: .45; cursor: default; }
 button.main { background: var(--text); color: #fff; border-color: var(--text); }
 button.main:hover:not(:disabled) { background: #444; border-color: #444; }
-button.on { background: var(--text); color: #fff; border-color: var(--text); }
+button.on { background: var(--text); color: #fff; border-color: var(--text); } button.on:hover:not(:disabled) { color: var(--text); }
 button.plain { border-color: transparent; background: none; padding: 3px 6px; }
 :focus-visible { outline: 2px solid #2563eb; outline-offset: 1px; }
 input[type=text], select, textarea { border: 1px solid var(--line); border-radius: 5px; padding: 5px 8px; background: #fff; }

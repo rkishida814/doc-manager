@@ -7,10 +7,20 @@ export class Conflict extends Error {}
 const TOPIC = 'doc-manager';
 const OURS = /^(project\.json|library\.json|AGENTS\.md|docs\/[\w-]+\.html|comments\/[\w-]+\.json|points\/[\w-]+\.json)$/;
 
+const RETRY = [500, 1500, 4000, 8000]; // 読み込みが一時的に失敗したときに、待ってから試し直す間隔（ミリ秒）。休止中のサーバーの起動には 10 秒ほどかかる
 export async function call(method, url, body, raw) {
-  const r = await fetch(`/gh${url}`, { method, headers: { 'X-Doc-Manager': '1', ...(raw ? { 'X-Raw': '1' } : {}) }, body: body && JSON.stringify(body) });
+  let r;
+  for (let n = 0; ; n++) {
+    const more = method === 'GET' && n < RETRY.length; // 書き込みは、二重にならないように試し直さない
+    try {
+      r = await fetch(`/gh${url}`, { method, headers: { 'X-Doc-Manager': '1', ...(raw ? { 'X-Raw': '1' } : {}) }, body: body && JSON.stringify(body) });
+      if (!more || ![502, 503, 504].includes(r.status)) break;
+    } catch (e) { if (!more) throw new Error('サーバーに接続できません。通信状態を確認してください', { cause: e }); }
+    await new Promise((ok) => setTimeout(ok, RETRY[n]));
+  }
   if (!r.ok) {
-    const e = new Error((await r.json().catch(() => ({}))).message || `GitHub ${r.status}`);
+    const who = r.headers.get('x-from') === 'github' ? 'GitHub' : 'サーバー';
+    const e = new Error(r.status >= 500 ? `${who}が一時的に応答していません（${r.status}）。しばらくしてから、もう一度試してください` : (await r.json().catch(() => ({}))).message || `${who} ${r.status}`);
     e.status = r.status;
     throw e;
   }

@@ -812,21 +812,36 @@ async function insertCite(at) {
 }
 
 /* ---------- Word ---------- */
+// 読み込み先を選ぶ。出すのは、選んだ方に必要な欄だけ。戻り値は { title } か { id }、キャンセルなら undefined
+function askImport(file) {
+  const base = file.replace(/\.docx$/i, ''), { docs } = S.p.meta, same = docs.find((d) => d.title === base); // 同じ名前の文書があれば、その更新を初めに選んでおく
+  return dialog('Word ファイルの読み込み', (close) => {
+    const name = h('input', { type: 'text', value: base, required: true, 'aria-label': '文書名' });
+    const target = h('select', { 'aria-label': '更新する文書' }, docs.map((d) => h('option', { value: d.id, selected: d.id === (same?.id || S.cur) }, d.title)));
+    const forNew = h('label.field.sub', {}, h('span', {}, '文書名'), name), forOld = h('label.field.sub', {}, h('span', {}, '更新する文書'), target, h('small', {}, '現在の内容を Word ファイルの内容に置き換え、変更箇所を赤字で表示'));
+    const draw = (old) => { forNew.hidden = old; forOld.hidden = !old; name.disabled = old; };
+    const radio = (old, label) => h('label.radio', {}, h('input', { type: 'radio', name: 'to', checked: old === !!same, onchange: () => draw(old) }), label);
+    const isNew = radio(false, '新規文書として追加'), isOld = radio(true, '既存の文書を更新');
+    draw(!!same);
+    (same ? isOld : isNew).firstChild.setAttribute('autofocus', '');
+    return h('form', { onsubmit: (e) => { e.preventDefault(); close(isOld.firstChild.checked ? { id: target.value } : { title: name.value.trim() || base }); } },
+      h('p.note', {}, file), isNew, forNew, isOld, forOld,
+      h('div.actions', {}, h('button', { type: 'button', onclick: () => close() }, 'キャンセル'), h('button.main', { type: 'submit' }, '読み込み')));
+  });
+}
 async function importWord() {
   const f = await new Promise((ok) => { const i = h('input', { type: 'file', accept: '.docx', onchange: () => ok(i.files[0]), oncancel: () => ok(null) }); i.click(); });
   if (!f) return;
   const found = new Map(), r = await fromDocx(f, found, S.p.meta.levels);
-  const v = await ask('Word の読み込み', [
-    { label: '読み込み方法', options: [['new', '文書を追加'], ['ver', `「${meta().title}」の新しい版（段落ごとの差分を表示）`]] },
-    { label: '名前（文書を追加する場合）', value: f.name.replace(/\.docx$/i, '') }], '読み込み');
+  const v = await askImport(f.name);
   if (!v) return;
   const ids = addItems(S.p.library, [...found.values()]);
   const text = r.text.replace(/data-refs="([^"]*)"/g, (_, x) => `data-refs="${x.split(',').map((k) => ids.get(k) || k).join(',')}"`);
   if (r.mendeley) S.p.meta.mendeley = r.mendeley;
   if (JSON.stringify(r.levels) !== JSON.stringify(S.p.levels)) S.p.meta.levels = r.levels;
   if (S.hist) closeHistory();
-  if (v[0] === 'new') show(S.p.addDoc(v[1] || f.name, text, r.comments, r.style));
-  else { meta().style = r.style; S.p.takeVersion(S.cur, text, r.comments); S.diff = true; applyDiff(); drawComments(); }
+  if (!v.id) show(S.p.addDoc(v.title, text, r.comments, r.style));
+  else { show(v.id); meta().style = r.style; S.p.takeVersion(S.cur, text, r.comments); S.diff = true; applyDiff(); drawComments(); }
   ed().renumber(true);
   restyle();
   changed();
@@ -854,5 +869,5 @@ async function copyForAI() {
 }
 
 const panel = (name) => pops.showPanel(name);
-export { S, ed, show, save, trial, create, placeTools, openHistory, startReading, stopReading, setComments, showCite, panel }; // 自動の確認で使う
+export { S, ed, show, save, trial, create, placeTools, openHistory, startReading, stopReading, setComments, showCite, askImport, panel }; // 自動の確認で使う
 if (!window.__TEST__) guard(start)();

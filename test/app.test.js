@@ -145,6 +145,20 @@ test('レイアウトレベルの追加・削除と、範囲ごとの書式', as
   $('dialog > .actions button.main').click(); await wait();
   assert.match(S.p.text('manuscript'), /<p id="[^"]+">last/); assert.equal(S.p.meta.levels.length, 3);
 });
+test('Word の読み込み先：選んだ方に必要な欄だけが出る', async () => {
+  const shown = () => $$('dialog .field').filter((x) => !x.hidden).map((x) => x.querySelector('span').textContent);
+  const pick = (i) => { const r = $$('dialog input[type=radio]')[i]; r.checked = true; r.dispatchEvent(new w.Event('change')); };
+  const submit = () => $('dialog form').dispatchEvent(new w.Event('submit', { cancelable: true }));
+  let v = A.askImport('draft.docx');
+  assert.deepEqual(shown(), ['文書名']);
+  submit(); assert.deepEqual(await v, { title: 'draft' });
+  v = A.askImport('draft.docx'); pick(1);
+  assert.deepEqual(shown(), ['更新する文書']);
+  submit(); assert.deepEqual(await v, { id: S.cur });
+  v = A.askImport('別の文書.docx'); // 同じ名前の文書がある
+  assert.deepEqual(shown(), ['更新する文書']);
+  submit(); assert.deepEqual(await v, { id: S.p.meta.docs.find((d) => d.title === '別の文書').id });
+});
 test('改行した段落が、書式を引き継ぐ', () => {
   const v = A.ed().view; select('last');
   v.dispatch(v.state.tr.setNodeMarkup(v.state.selection.$from.before(), null, { ...v.state.selection.$from.parent.attrs, fmt: 'first:0' }));

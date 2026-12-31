@@ -8,6 +8,9 @@ export const STYLE = { latin: 'Times New Roman', ja: 'MS Mincho', size: 10.5, al
 export const LEVEL_STYLE = { b: 1, i: 0, first: 0, align: 'left' };
 // 表のセルの中の段落
 export const CELL = { align: 'left', left: 0, right: 0, first: 0, before: 0, after: 0, line: 1 };
+// 文献リスト。番号のあとの文字と、2 行目以降の始まりをそろえる（Mendeley Cite の設定と同じ幅）
+export const BIB = { align: 'left', left: 3.05, first: -3.05 };
+export const hasFmt = (n) => n.isTextblock || n.type.name === 'bibliography';
 export const ALIGNS = [['left', '左揃え'], ['center', '中央揃え'], ['right', '右揃え'], ['justify', '両端揃え']];
 
 const KEYS = ['latin', 'ja', 'size', 'align', 'left', 'right', 'first', 'before', 'after', 'line', 'b', 'i'];
@@ -42,8 +45,8 @@ export function eachFormat(doc, levels, cb) {
       stack = stack.filter((s) => s.depth < depth);
       stack.push({ depth, fmt: parseFmt(n.attrs.scope) });
     }
-    const outer = Object.assign({}, ...stack.map((s) => s.fmt), head ? levelStyle(levels, n.attrs.lv) : null);
-    cb(n, pos, n.isTextblock ? { ...outer, ...ownOf(n) } : outer, outer);
+    const outer = Object.assign({}, ...stack.map((s) => s.fmt), head ? levelStyle(levels, n.attrs.lv) : n.type.name === 'bibliography' ? BIB : null);
+    cb(n, pos, hasFmt(n) ? { ...outer, ...ownOf(n) } : outer, outer);
   });
 }
 // 位置 pos を含む見出し（外側から順）と、それぞれの範囲

@@ -11,6 +11,7 @@ const { EditorState } = await import('../web/vendor/pm.js');
 const { computeDiff } = await import('../web/diff.js');
 const { docxParts } = await import('../web/docx-export.js');
 const { fromDocx } = await import('../web/docx-import.js');
+const { moved } = await import('../web/ruler.js');
 
 const T = `<h1 id="t">Title &amp; more</h1>
 <h2 id="s1">1. Introduction</h2>
@@ -39,6 +40,36 @@ test('Word に書き出して読み戻す', async () => {
   assert.equal(L.size, 2);
   assert.equal(r.comments[0].text, 'なぜ？\n二行目'); assert.equal(r.comments[0].resolved, true); assert.equal(r.comments[0].replies[0].text, '回答');
   assert.deepEqual(r.notes, []); assert.equal(r.style.size, 12);
+});
+test('自動の段落番号を文字にし、見出しスタイルの無い文書でも見出しを判定する', async () => {
+  const p = (t, { b, num, ppr = '' } = {}) => `<w:p><w:pPr>${num ? `<w:numPr><w:ilvl w:val="${num[1]}"/><w:numId w:val="${num[0]}"/></w:numPr>` : ''}${ppr}</w:pPr><w:r>${b ? '<w:rPr><w:b/></w:rPr>' : ''}<w:t>${t}</w:t></w:r></w:p>`;
+  const lvl = (i, f, t) => `<w:lvl w:ilvl="${i}"><w:start w:val="1"/><w:numFmt w:val="${f}"/><w:lvlText w:val="${t}"/><w:pPr><w:ind w:left="440" w:hanging="440"/></w:pPr></w:lvl>`;
+  const NS = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"', long = 'Plain body text that continues for a while and ends with a period.';
+  const zip = new JSZip();
+  zip.file('word/numbering.xml', `<w:numbering ${NS}><w:abstractNum w:abstractNumId="0">${lvl(0, 'decimal', '2.%1.')}</w:abstractNum><w:abstractNum w:abstractNumId="1">${lvl(0, 'bullet', 'x')}</w:abstractNum><w:abstractNum w:abstractNumId="2">${lvl(0, 'decimal', '%1)')}${lvl(1, 'lowerRoman', '%1-%2')}</w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num><w:num w:numId="2"><w:abstractNumId w:val="1"/></w:num><w:num w:numId="3"><w:abstractNumId w:val="2"/></w:num></w:numbering>`);
+  zip.file('word/document.xml', `<w:document ${NS}><w:body>${p('A bold title', { b: 1 })}${p('Abstract', { b: 1 })}${p(long)}${p('2. Methods', { b: 1 })}${p('Making', { num: [1, 0], ppr: '<w:ind w:leftChars="0"/>' })}${p(long)}${p('Testing', { num: [1, 0] })}${p('point', { num: [2, 0] })}${p('one', { num: [3, 0] })}${p('sub', { num: [3, 1] })}${p('sub', { num: [3, 1] })}${p('two', { num: [3, 0] })}${p('sub', { num: [3, 1] })}${p('Figure 1. Overview', { b: 1 })}${p('5 mol of it')}</w:body></w:document>`);
+  const r = await fromDocx(await zip.generateAsync({ type: 'nodebuffer' }), new Map());
+  assert.deepEqual(r.text.trim().split('\n').map((x) => `${x.match(/^<(\w+)/)[1]} ${x.replace(/<[^>]+>/g, '')}`), ['h1 A bold title', 'h2 Abstract', `p ${long}`, 'h2 2. Methods', 'h3 2.1. Making', `p ${long}`, 'h3 2.2. Testing', 'p • point', 'p 1) one', 'p 1-i sub', 'p 1-ii sub', 'p 2) two', 'p 2-i sub', 'p Figure 1. Overview', 'p 5 mol of it']);
+  assert.equal(r.guessed, 5); assert.deepEqual(r.notes, []);
+  assert.doesNotMatch(r.text, /first:-[\d.]+[^>]*>2\.1/);
+});
+test('文献リストのインデントが、Word との往復で残る', async () => {
+  const trip = async (fmt) => {
+    const files = docxParts(parseDoc(`<p id="a">x<cite data-refs="r1"></cite></p>\n<div id="b" data-bib="1"${fmt}></div>\n`), { library: lib() }), zip = new JSZip();
+    for (const [p, x] of Object.entries(files)) zip.file(p, x);
+    return (await fromDocx(await zip.generateAsync({ type: 'nodebuffer' }), new Map())).text.trim().split('\n').pop().replace(/ id="[^"]*"/, '');
+  };
+  assert.equal(await trip(''), '<div data-bib="1"></div>');
+  assert.equal(await trip(' data-fmt="left:5;first:-4"'), '<div data-bib="1" data-fmt="left:5;first:-4"></div>');
+});
+test('ルーラーのつまみと、インデントの値', () => {
+  const p = { left: 3, first: -3 };
+  assert.deepEqual(moved('hang', 4, p), { left: 4, first: -4 });
+  assert.deepEqual(moved('first', 1, p), { first: -2 });
+  assert.deepEqual(moved('first', -5, p), { first: -3 });
+  assert.deepEqual(moved('left', 5, p), { left: 5 });
+  assert.deepEqual(moved('left', 0, p), { left: 3 });
+  assert.deepEqual(moved('right', 2, p), { right: 2 });
 });
 test('段落設定とレイアウトレベルが、Word との往復で残る', async () => {
   const src = `<h2 id="h" data-scope="line:1.5">A</h2>

@@ -111,7 +111,7 @@ export function docxParts(doc, { style: given, levels = DEFAULT_LEVELS, library,
     else if (n.type.name === 'table') body += table(n);
     else if (n.type.name === 'bibliography' && !bib) {
       bib = true;
-      const ps = [...order].map(([id, k]) => `<w:p><w:pPr><w:ind w:left="640" w:leftChars="0" w:hanging="640" w:hangingChars="0"/><w:jc w:val="left"/></w:pPr><w:r><w:t xml:space="preserve">[${k}]</w:t><w:tab/><w:t xml:space="preserve">${esc(refText(library.get(id)))}</w:t></w:r></w:p>`).join('');
+      const ind = layout({ ...diffFmt(e, style), left: e.left, right: e.right, first: e.first, align: e.align }, e, style.size), ps = [...order].map(([id, k]) => `<w:p><w:pPr>${ind}</w:pPr><w:r><w:t xml:space="preserve">[${k}]</w:t><w:tab/><w:t xml:space="preserve">${esc(refText(library.get(id)))}</w:t></w:r></w:p>`).join('');
       if (ps) body += `<w:sdt><w:sdtPr><w:tag w:val="MENDELEY_BIBLIOGRAPHY"/><w:id w:val="999"/></w:sdtPr><w:sdtContent>${ps}</w:sdtContent></w:sdt>`;
     }
   });

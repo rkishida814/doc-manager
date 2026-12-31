@@ -45,10 +45,15 @@ export function citeOrder(doc) { // 文献の番号は、本文に出てくる�
 }
 
 // 選択範囲の段落を、レイアウトレベル lv の見出しにする（null なら本文）。表の中は変えない
+// 1 つの段落のレベルを変える。lv が null なら本文
+export function levelAt(tr, pos, n, lv) {
+  const { id, align, fmt, scope = null } = n.attrs;
+  return tr.setNodeMarkup(pos, schema.nodes[lv === null ? 'paragraph' : 'heading'], lv === null ? { id, align, fmt } : { id, align, fmt, scope, lv });
+}
 export const setLevel = (lv) => (state, dispatch) => {
   const { tr } = state, { from, to } = state.selection;
   state.doc.nodesBetween(from, to, (n, pos) => {
-    if (n.isTextblock) { const { id, align, fmt, scope = null } = n.attrs; tr.setNodeMarkup(pos, schema.nodes[lv === null ? 'paragraph' : 'heading'], lv === null ? { id, align, fmt } : { id, align, fmt, scope, lv }); }
+    if (n.isTextblock) levelAt(tr, pos, n, lv);
     return false;
   });
   dispatch?.(tr);
@@ -111,7 +116,7 @@ export class Editor {
   }
   drawBib(v) {
     const lib = this.host.library();
-    v.dom.replaceChildren(...[...this.order].map(([id, n]) => { const p = document.createElement('p'); p.textContent = `[${n}] ${refText(lib.get(id))}`; return p; }));
+    v.dom.replaceChildren(...[...this.order].map(([id, n]) => { const p = document.createElement('p'), no = document.createElement('span'); no.className = 'no'; no.textContent = `[${n}] `; p.append(no, refText(lib.get(id))); return p; }));
     if (!this.order.size) v.dom.textContent = '（文献リスト：引用なし）';
   }
   renumber(force) {

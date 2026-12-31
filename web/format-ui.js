@@ -2,11 +2,32 @@
 import { h, dialog, ask } from './ui.js';
 import { newId, levelOfBlock, splitBlocks } from '../src/core/blocks.js';
 import { schema, LATIN, JAPANESE } from './schema.js';
-import { ALIGNS, CELL, styleOf, eachFormat, sectionsAt, levelStyle, parseFmt, strFmt, ownOf, cleanFmt, diffFmt } from './format.js';
+import { ALIGNS, CELL, styleOf, eachFormat, hasFmt, sectionsAt, levelStyle, parseFmt, strFmt, ownOf, cleanFmt, diffFmt } from './format.js';
 
 const num = (value, step, run, unit, name, min = 0) => h('span.unit', {}, h('input', { type: 'number', value: value ?? '', step, min, 'aria-label': name, onchange: (e) => run(e.target.value === '' ? undefined : +e.target.value) }), unit);
 const pick = (value, list, run, name) => h('select', { 'aria-label': name, onchange: (e) => run(e.target.value) }, list.map(([v, t]) => h('option', { value: v, selected: v === value }, t)));
 const same = (list) => list.map((x) => [x, x]);
+
+// 選択中の段落（表の中と文献リストも含む）と、個別の設定を除いた書式
+function pickedOf(ctx) {
+  const { doc, selection } = ctx.ed().view.state, base = styleOf(ctx.style()), picked = [];
+  eachFormat(doc, ctx.levels(), (n, pos, _, outer) => {
+    if (pos > selection.to || pos + n.nodeSize <= selection.from) return;
+    if (hasFmt(n)) picked.push({ n, pos, inherit: { ...base, ...outer } });
+    else if (n.type.name === 'table') n.descendants((c, p) => { if (c.isTextblock && pos + 1 + p <= selection.to && pos + 1 + p + c.nodeSize > selection.from) picked.push({ n: c, pos: pos + 1 + p, inherit: { ...base, ...CELL } }); });
+  });
+  return picked;
+}
+function setOwn(tr, picked, v) {
+  for (const { n, pos, inherit } of picked) { const { align = null, ...fmt } = diffFmt({ ...ownOf(n), ...v }, inherit); tr.setNodeMarkup(pos, null, { ...n.attrs, align, fmt: strFmt(fmt) }); }
+}
+// 選択中の段落に、個別の書式を付ける
+export function setPicked(ctx, o) {
+  const { view } = ctx.ed(), { tr, selection } = view.state;
+  setOwn(tr, pickedOf(ctx), cleanFmt(o));
+  if (selection.node) tr.setSelection(selection.constructor.create(tr.doc, selection.from)); // 文献リストを選択したままにする
+  if (tr.docChanged) view.dispatch(tr);
+}
 
 // ctx: { ed(), style(), setStyle(o), levels(), apply() = 画面全体の描き直し, icon(名前) }
 // state.scope: 'doc'（文書全体） | 見出しの id（その範囲） | 'sel'（選択中の段落）
@@ -17,13 +38,7 @@ export function formatFields(ctx, state, redraw, onlySel) {
   const scope = onlySel ? 'sel' : secs.some((s) => s.node.attrs.id === state.scope) || state.scope === 'sel' ? state.scope : 'doc';
   const sec = secs.find((s) => s.node.attrs.id === scope);
 
-  // 選択中の段落（表の中も含む）と、個別の設定を除いた書式
-  const picked = [];
-  eachFormat(doc, levels, (n, pos, _, outer) => {
-    if (pos > selection.to || pos + n.nodeSize <= selection.from) return;
-    if (n.isTextblock) picked.push({ n, pos, inherit: { ...base, ...outer } });
-    else if (n.type.name === 'table') n.descendants((c, p) => { if (c.isTextblock && pos + 1 + p <= selection.to && pos + 1 + p + c.nodeSize > selection.from) picked.push({ n: c, pos: pos + 1 + p, inherit: { ...base, ...CELL } }); });
-  });
+  const picked = pickedOf(ctx);
   const outerSec = sec ? Object.assign({ ...base }, ...secs.slice(0, secs.indexOf(sec)).map((s) => parseFmt(s.node.attrs.scope))) : base;
   const now = scope === 'doc' ? base : sec ? { ...outerSec, ...parseFmt(sec.node.attrs.scope) } : { ...base, ...picked[0]?.inherit, ...(picked[0] ? ownOf(picked[0].n) : {}) };
 
@@ -34,7 +49,7 @@ export function formatFields(ctx, state, redraw, onlySel) {
     else {
       const { tr } = view.state;
       if (sec) tr.setNodeMarkup(sec.pos, null, { ...sec.node.attrs, scope: strFmt(diffFmt({ ...parseFmt(sec.node.attrs.scope), ...v }, outerSec)) });
-      else for (const { n, pos, inherit } of picked) { const { align = null, ...fmt } = diffFmt({ ...ownOf(n), ...v }, inherit); tr.setNodeMarkup(pos, null, { ...n.attrs, align, fmt: strFmt(fmt) }); }
+      else setOwn(tr, picked, v);
       send(tr);
     }
     redraw();

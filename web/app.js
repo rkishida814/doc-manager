@@ -2,9 +2,10 @@ import { h, toast, guard, dialog, ask, when, download } from './ui.js';
 import { GitHubStore, LocalStore } from './store.js';
 import { Project, newProjectFiles, NO_MESSAGE } from './project.js';
 import { ALIGNS, CELL, styleOf, eachFormat, refresh } from './format.js';
-import { formatFields, levelDialog, moveLevels } from './format-ui.js';
+import { formatFields, setPicked, levelDialog, moveLevels } from './format-ui.js';
+import { createRuler } from './ruler.js';
 import { createPops } from './pops.js';
-import { Editor, setLevel } from './editor.js';
+import { Editor, setLevel, levelAt } from './editor.js';
 import { schema, parseDoc, docText, LATIN, JAPANESE, fontCSS } from './schema.js';
 import { setBase, diffKey } from './diff.js';
 import { toggleMark } from './vendor/pm.js';
@@ -19,7 +20,7 @@ import { RULES, dayKey, dayPoints, addDays } from '../src/core/points.js';
 const app = document.getElementById('app');
 const S = {
   me: null, store: null, p: null, eds: new Map(), cur: null, log: null, hist: null, reader: null, linking: null, diff: false,
-  zoom: +(localStorage.zoom || 1), speed: +(localStorage.speed || 500), comments: localStorage.comments !== '0',
+  zoom: +(localStorage.zoom || 1), speed: +(localStorage.speed || 500), side: localStorage.side ?? (localStorage.comments === '0' ? '' : 'comments'),
 };
 const pt = (n) => `${n.toLocaleString()} pt`;
 const icon = (d) => {
@@ -115,6 +116,7 @@ let ui = {}, pops = null;
 function leave() {
   stopReading();
   pops?.destroy();
+  ui.ruler?.stop();
   hideCite();
   S.hist?.ed.destroy();
   S.eds.forEach((e) => e.ed.destroy());
@@ -138,9 +140,20 @@ async function openProject(id) {
 function build() {
   ui = {
     tabs: h('div.tabs'), status: h('span.status'), points: h('button.plain', { onclick: showPoints, title: 'ポイントの内訳' }),
-    stage: h('div.stage'), side: h('aside.side', { hidden: !S.comments }), viewer: h('aside.viewer', { hidden: true }), banner: h('div.banner', { hidden: true }), tools: h('div.tools'),
+    stage: h('div.stage'), box: h('aside.side'), sideTabs: h('div.side-tabs'), toc: h('div.side-toc'), side: h('div.side-comments'), viewer: h('aside.viewer', { hidden: true }), banner: h('div.banner', { hidden: true }), tools: h('div.tools'),
   };
-  ui.stage.append(ui.banner, ui.side, ui.viewer);
+  ui.box.append(ui.sideTabs, ui.toc, ui.side);
+  ui.ruler = createRuler({
+    area: () => S.eds.get(S.cur)?.el,
+    target: () => {
+      if (!S.cur || !ed() || S.hist || S.reader) return null;
+      const { view } = ed(), { selection: { $from, node } } = view.state;
+      if (node?.type.name === 'bibliography') return view.nodeDOM($from.pos)?.querySelector('p') || null;
+      return $from.parent.isTextblock ? view.nodeDOM($from.before()) : null;
+    },
+    apply: (o) => setPicked(formatCtx(), o),
+  });
+  ui.stage.append(ui.banner, ui.box, ui.viewer, ui.ruler.el);
   app.replaceChildren(h('div.work', {}, h('header', {},
     h('button.plain', { onclick: () => { location.hash = ''; } }, '← プロジェクト'), h('b', {}, S.p.meta.title), ui.tabs, h('button.plain', { onclick: guard(addDoc), title: '文書を追加', 'aria-label': '文書を追加' }, '＋'),
     h('button', { onclick: guard(importWord) }, 'Word 読み込み'), h('button', { onclick: guard(exportWord) }, 'Word 書き出し'), ui.status, ui.points), ui.stage, ui.tools));
@@ -150,14 +163,14 @@ function build() {
     area: () => (S.hist || S.eds.get(S.cur))?.el, avoid: () => [ui.tools, ui.banner.hidden ? null : ui.banner, document.querySelector('.linkpop')],
     defs: [
       { side: -1, below: false, icon: icon(ICONS.toc), title: '目次・参考資料', items: [
-        { name: 'toc', title: '目次', icon: icon(ICONS.toc), panel: tocPanel }, { name: 'refs', title: '参考資料', icon: icon(ICONS.refs), panel: refsPanel }] },
+        { name: 'toc', title: '目次', icon: icon(ICONS.toc), panel: tocPanel, click: () => setSide(S.side === 'toc' ? '' : 'toc') }, { name: 'refs', title: '参考資料', icon: icon(ICONS.refs), panel: refsPanel }] },
       { side: 1, below: false, icon: icon(ICONS.save), title: '保存・版・コメント', items: [
-        { name: 'save', title: '保存・版', icon: icon(ICONS.save), panel: savePanel }, { name: 'comment', title: 'コメントの表示／非表示', icon: icon(ICONS.comment), click: () => setComments(!S.comments) }] },
+        { name: 'save', title: '保存・版', icon: icon(ICONS.save), panel: savePanel }, { name: 'comment', title: 'コメントの表示／非表示', icon: icon(ICONS.comment), click: () => setComments(S.side !== 'comments') }] },
       { side: 1, below: true, icon: icon(ICONS.zoom), title: '拡大・縮小', bar: zoom.el, onopen: zoom.sync, items: [
         { name: 'format', title: '書式', icon: icon(ICONS.format), panel: formatPanel }, { name: 'read', title: '原稿確認', icon: icon(ICONS.read), panel: readPanel, click: () => (S.reader ? stopReading() : startReading()) }] },
     ],
   });
-  setComments(S.comments);
+  setSide(S.side);
 }
 const meta = (id = S.cur) => S.p.meta.docs.find((d) => d.id === id);
 const ed = () => S.eds.get(S.cur)?.ed;
@@ -170,9 +183,9 @@ function show(id) {
   S.cur = id;
   if (!S.eds.has(id)) {
     const el = h('div.scroll'), did = (f) => () => { f(); return true; };
-    ui.stage.insertBefore(el, ui.side);
+    ui.stage.insertBefore(el, ui.box);
     const e = new Editor(el, S.p.texts.get(id), {
-      library: () => S.p.library, format: () => ({ style: styleOf(meta(id).style), levels: S.p.levels }), editable: () => !S.reader, onChange: () => changed(), onSelect: () => { if (!mouse.down) placeTools(); },
+      library: () => S.p.library, format: () => ({ style: styleOf(meta(id).style), levels: S.p.levels }), editable: () => !S.reader, onChange: () => changed(), onSelect: () => { tocSoon(); ui.ruler.soon(); if (!mouse.down) placeTools(); },
       keys: {
         'Mod-s': did(() => guard(save)()), 'Mod-Shift-e': did(() => guard(insertCite)()), 'Mod-Alt-m': did(() => newComment()),
         'Mod-Alt-ArrowRight': did(() => step(1)), 'Mod-Alt-ArrowLeft': did(() => step(-1)),
@@ -180,6 +193,8 @@ function show(id) {
     });
     el.addEventListener('click', clickMark);
     watchCite(el);
+    el.addEventListener('scroll', () => { if (tocPick && Date.now() - tocPick.at > 300) tocPick = null; tocSoon(); ui.ruler.soon(); }, { passive: true });
+    if (window.ResizeObserver) new ResizeObserver(() => ui.ruler?.soon()).observe(el);
     S.eds.set(id, { ed: e, el });
   }
   S.eds.forEach((x, k) => { x.el.hidden = k !== id; });
@@ -187,6 +202,7 @@ function show(id) {
   applyDiff();
   drawTabs();
   drawComments();
+  drawToc(true);
   status();
 }
 function step(n) {
@@ -224,13 +240,15 @@ function applyStyle(el, given) {
 function restyle() { // 文書全体の書式・レベルを変えたあとの描き直し
   S.eds.forEach((x, id) => { if (meta(id)) { applyStyle(x.el, meta(id).style); refresh(x.ed.view); } });
   if (S.hist) { applyStyle(S.hist.el, meta().style); refresh(S.hist.ed.view); }
+  ui.ruler.soon();
 }
 let cTimer, sTimer;
 function changed() {
   S.p.draftSoon();
   clearTimeout(sTimer);
   sTimer = setTimeout(status, 400);
-  if (S.comments) { clearTimeout(cTimer); cTimer = setTimeout(drawComments, 500); }
+  if (S.side === 'comments') { clearTimeout(cTimer); cTimer = setTimeout(drawComments, 500); }
+  tocSoon();
 }
 function status() {
   if (!S.p || !S.cur) return;
@@ -301,8 +319,31 @@ function tocPanel(box) {
   ];
 }
 const levelNames = () => [[null, '本文'], ...S.p.levels.map((l) => [l.id, l.name])];
+// 右側の目次。見出しへの移動、レベルの変更、見出しの解除
+let tocTimer, tocPick = null; // tocPick: 目次で選んだ見出し。次に画面を動かすまで、強調をそこに置く
+function tocSoon() { if (S.side === 'toc') { clearTimeout(tocTimer); tocTimer = setTimeout(drawToc, 150); } }
+function drawToc(now) {
+  if (S.side !== 'toc' || !S.p || !S.cur || !ed() || S.hist) return;
+  if (now !== true && document.activeElement?.tagName === 'SELECT' && ui.toc.contains(document.activeElement)) return; // 一覧を開いている途中では、描き直さない
+  const e = ed(), hs = e.headings(), picked = hs.findIndex((x) => x.id === tocPick?.id), k = picked >= 0 ? picked : currentHeading(hs), { $from } = e.view.state.selection, top = ui.box.scrollTop;
+  const put = (id, lv) => {
+    e.doc.forEach((n, pos) => { if (n.attrs.id === id) e.view.dispatch(levelAt(e.view.state.tr, pos, n, lv)); });
+    drawToc(true);
+  };
+  const choose = (list, now2, label, f) => h('select', { 'aria-label': label, title: label, onchange: (ev) => f(ev.target.value || null) }, list.map(([v, t]) => h('option', { value: v ?? '', selected: v === now2 }, t)));
+  ui.toc.replaceChildren(
+    ...(hs.length ? hs.map((x, i) => h('div.tocrow', { class: i === k ? 'on' : '', style: `padding-left:${Math.min(x.depth, 6) * 14}px` },
+      h('button.item', { onclick: () => { e.scrollTo(x.pos); const { el } = S.eds.get(S.cur), d = e.view.nodeDOM(x.pos); el.scrollTop += d.getBoundingClientRect().top - el.getBoundingClientRect().top - 60; tocPick = { id: x.id, at: Date.now() }; drawToc(true); } }, x.text),
+      choose(levelNames().slice(1), x.lv, 'レベルの変更', (lv) => put(x.id, lv)),
+      h('button.plain', { title: '見出しを解除（本文に戻す）', 'aria-label': `「${x.text}」の見出しを解除`, onclick: () => { put(x.id, null); toast('見出しを解除（文章は残存、取り消しは ⌘Z）'); e.view.focus(); } }, '×')))
+      : [h('p.note', {}, '見出しなし。段落を選択し、下の「選択中の段落」でレベルを設定。')]),
+    h('div.side-foot', {}, $from.depth === 1 && h('label.line', {}, '選択中の段落', choose(levelNames(), $from.parent.type.name === 'heading' ? $from.parent.attrs.lv : null, '選択中の段落のレベル', (lv) => { cmd(setLevel(lv)); drawToc(true); })),
+      h('button', { onclick: guard(editLevels) }, 'レイアウトレベルの設定…')));
+  ui.box.scrollTop = top;
+}
 async function editLevels() {
   pops.hide();
+  setSide('toc'); // 結果を見ながら設定できるように、目次を出しておく
   const done = await levelDialog(S.p, (id, moves) => {
     const x = S.eds.get(id), text = docText(moveLevels(x ? x.ed.doc : parseDoc(S.p.text(id)), moves));
     if (x) x.ed.replace(text); else S.p.texts.set(id, text);
@@ -310,6 +351,7 @@ async function editLevels() {
   if (!done) return;
   restyle();
   changed();
+  drawToc(true);
 }
 const cmd = (c) => { const v = ed().view; c(v.state, v.dispatch, v); v.focus(); };
 
@@ -417,6 +459,7 @@ function applyDiff() {
 }
 function drawBanner(kids) {
   ui.banner.hidden = !kids;
+  ui.ruler.soon();
   if (kids) ui.banner.replaceChildren(h('div.row', {}, kids));
 }
 function jump(get) { // 変更のある所を順にたどる
@@ -438,7 +481,7 @@ async function openHistory(i) {
   const on = S.hist ? S.hist.on : true;
   if (S.hist) closeHistory();
   const el = h('div.scroll'), base = prev && parseDoc(old);
-  ui.stage.insertBefore(el, ui.side);
+  ui.stage.insertBefore(el, ui.box);
   S.eds.get(doc).el.hidden = true;
   S.hist = { i, el, on, ed: new Editor(el, text, { library: () => p.library, format: () => ({ style: styleOf(meta(doc).style), levels: p.levels }), editable: () => false }) };
   applyStyle(el, meta().style);
@@ -480,6 +523,7 @@ function zoomBar() {
     [...S.eds.values(), S.hist].filter(Boolean).forEach((e) => e.el.style.setProperty('--z', S.zoom));
     if (was) { const c = v.coordsAtPos(pos); x.el.scrollTop += c.top - was.top; x.el.scrollLeft += c.left - was.left; }
     sync();
+    ui.ruler.soon();
   };
   sync();
   return { el: h('span.zp-zoom', {}, range, out), sync };
@@ -560,9 +604,7 @@ function placeTools(x, y) {
   let alignNow = null;
   eachFormat(state.doc, S.p.levels, (n, pos, own) => { if (alignNow === null && pos + n.nodeSize > from) alignNow = $from.depth > 1 ? $from.parent.attrs.align || CELL.align : own.align || st.align; });
   const align = (a, tip) => btn(icon(ICONS[a]), tip, () => {
-    const tr = e.view.state.tr;
-    state.doc.nodesBetween(from, to, (n, p) => { if (n.isTextblock) tr.setNodeMarkup(p, null, { ...n.attrs, align: a }); });
-    e.view.dispatch(tr);
+    setPicked(formatCtx(), { align: a });
     e.view.focus();
   }, alignNow === a);
   const lv = $from.parent.type.name === 'heading' ? $from.parent.attrs.lv : null;
@@ -625,14 +667,22 @@ function placeTools(x, y) {
 document.addEventListener('mousedown', (e) => { if (e.target.closest?.('.tools') && !/SELECT|OPTION|INPUT/.test(e.target.tagName)) e.preventDefault(); }); // 選んだ範囲を保つ
 
 /* ---------- コメント ---------- */
-function setComments(on) {
-  S.comments = on;
-  localStorage.comments = on ? '1' : '0';
-  ui.side.hidden = !on;
-  ui.stage.classList.toggle('show-comments', on);
-  pops.toggle('comment', on);
-  if (on) drawComments();
+// 右側パネル。name: 'toc' = 目次、'comments' = コメント、'' = 非表示
+function setSide(name) {
+  S.side = name;
+  localStorage.side = name;
+  ui.box.hidden = !name;
+  ui.toc.hidden = name !== 'toc';
+  ui.side.hidden = name !== 'comments';
+  ui.sideTabs.replaceChildren(...[['toc', '目次'], ['comments', 'コメント']].map(([k, t]) => h('button', { class: k === name ? 'on' : '', onclick: () => setSide(k) }, t)),
+    h('button.plain', { style: 'margin-left:auto', title: 'パネルを閉じる', 'aria-label': 'パネルを閉じる', onclick: () => setSide('') }, '×'));
+  ui.stage.classList.toggle('show-comments', name === 'comments');
+  pops.toggle('comment', name === 'comments');
+  pops.toggle('toc', name === 'toc');
+  drawComments();
+  drawToc(true);
 }
+const setComments = (on) => setSide(on ? 'comments' : '');
 function newComment() {
   const { from, to } = ed().view.state.selection;
   if (from === to) { toast('コメントの対象となる文字を選択してください'); return; }
@@ -659,7 +709,7 @@ function newComment() {
 }
 function drawComments() {
   // 書きかけのコメントや返信があるときは、描き直さない
-  if (!S.comments || !S.cur || !ed() || S.hist || [...ui.side.querySelectorAll('textarea')].some((t) => t.value || t === document.activeElement || t.closest('.new'))) return;
+  if (S.side !== 'comments' || !S.cur || !ed() || S.hist || [...ui.side.querySelectorAll('textarea')].some((t) => t.value || t === document.activeElement || t.closest('.new'))) return;
   const doc = S.cur, list = S.p.comments.get(doc) || [], at = ed().marksOf('comment');
   const done = () => { S.p.draftSoon(); status(); drawComments(); };
   const card = (c) => {
@@ -718,7 +768,7 @@ function findLink(id) {
 function clickMark(e) {
   if (S.reader || !ed().view.state.selection.empty) return;
   const c = e.target.closest('[data-c]'), l = e.target.closest('[data-l]');
-  if (c && S.comments) { focusThread(c.dataset.c); document.getElementById(`t-${c.dataset.c}`)?.scrollIntoView({ block: 'nearest' }); }
+  if (c && S.side === 'comments') { focusThread(c.dataset.c); document.getElementById(`t-${c.dataset.c}`)?.scrollIntoView({ block: 'nearest' }); }
   if (!l) return;
   const id = l.dataset.l, t = findLink(id);
   const pop = h('div.linkpop', { style: `left:${Math.min(e.clientX, window.innerWidth - 400)}px;top:${Math.min(e.clientY + 18, window.innerHeight - 220)}px` },
@@ -845,6 +895,7 @@ async function importWord() {
   ed().renumber(true);
   restyle();
   changed();
+  if (r.guessed) { setSide('toc'); toast(`Word に見出しスタイルがないため、番号と太字から見出しを ${r.guessed} か所設定。右側の目次で変更可能`, 9000); }
   if (r.notes.length) dialog('読み込み対象外の要素', (close) => [h('ul', {}, r.notes.map((n) => h('li', {}, n))), h('p.note', {}, '元の Word ファイルに変更なし。図は参考資料として登録可能。'), h('div.actions', {}, h('button.main', { onclick: () => close() }, '閉じる'))]);
 }
 async function exportWord() {
@@ -869,5 +920,5 @@ async function copyForAI() {
 }
 
 const panel = (name) => pops.showPanel(name);
-export { S, ed, show, save, trial, create, placeTools, openHistory, startReading, stopReading, setComments, showCite, askImport, panel }; // 自動の確認で使う
+export { S, ed, show, save, trial, create, placeTools, openHistory, startReading, stopReading, setComments, setSide, showCite, askImport, panel }; // 自動の確認で使う
 if (!window.__TEST__) guard(start)();

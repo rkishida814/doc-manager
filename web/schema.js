@@ -36,7 +36,7 @@ export const schema = new Schema({
       toDOM: (n) => { const t = tagOfLevel(n.attrs.lv); return [t, out(n, t === 'h5' ? { 'data-lv': n.attrs.lv } : {}), 0]; },
     },
     table: { group: 'block', content: 'row+', isolating: true, attrs: { id: { default: null } }, parseDOM: [{ tag: 'table', getAttrs: blk }], toDOM: (n) => ['table', out(n), ['tbody', 0]] },
-    bibliography: { group: 'block', atom: true, attrs: { id: { default: null } }, parseDOM: [{ tag: 'div[data-bib]', getAttrs: blk }], toDOM: (n) => ['div', out(n, { 'data-bib': '1' })] },
+    bibliography: { group: 'block', atom: true, attrs: TEXT, parseDOM: [{ tag: 'div[data-bib]', getAttrs: txt }], toDOM: (n) => ['div', out(n, { 'data-bib': '1' })] },
     row: { content: 'cell+', parseDOM: [{ tag: 'tr' }], toDOM: () => ['tr', 0] },
     cell: {
       content: 'paragraph+', isolating: true, attrs: { colspan: { default: 1 }, rowspan: { default: 1 } },

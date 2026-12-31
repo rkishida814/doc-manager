@@ -159,6 +159,16 @@ test('Word の読み込み先：選んだ方に必要な欄だけが出る', asy
   assert.deepEqual(shown(), ['更新する文書']);
   submit(); assert.deepEqual(await v, { id: S.p.meta.docs.find((d) => d.title === '別の文書').id });
 });
+test('右側の目次から、レベルの変更と見出しの解除', () => {
+  A.setSide('toc');
+  const row = () => $$('.tocrow').find((x) => /The scaffold/.test(x.textContent)), n = $$('.tocrow').length;
+  const s = row().querySelector('select'); s.value = 'l2'; s.dispatchEvent(new w.Event('change'));
+  assert.match(S.p.text('manuscript'), /<h3 [^>]*>The /);
+  row().querySelector('button[title^="見出しを解除"]').click();
+  assert.match(S.p.text('manuscript'), /<p [^>]*>The /);
+  assert.equal($$('.tocrow').length, n - 1);
+  A.setSide('comments');
+});
 test('改行した段落が、書式を引き継ぐ', () => {
   const v = A.ed().view; select('last');
   v.dispatch(v.state.tr.setNodeMarkup(v.state.selection.$from.before(), null, { ...v.state.selection.$from.parent.attrs, fmt: 'first:0' }));

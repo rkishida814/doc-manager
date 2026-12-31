@@ -1,0 +1,31 @@
+{
+  "name": "doc-manager",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "論文の原稿・査読回答を、軽い差分表示とボタン一つの Git 保存で扱う文書アプリ",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "bin": {
+    "doc": "bin/doc.js"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test test/*.test.js",
+    "vendor": "esbuild web/vendor/pm-entry.js --bundle --format=esm --minify --legal-comments=eof --outfile=web/vendor/pm.js && cp node_modules/jszip/dist/jszip.min.js web/vendor/jszip.min.js"
+  },
+  "license": "UNLICENSED",
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "fake-indexeddb": "^6.2.9",
+    "jsdom": "^29.1.1",
+    "jszip": "^3.10.2",
+    "prosemirror-commands": "^1.7.3",
+    "prosemirror-history": "^1.5.3",
+    "prosemirror-keymap": "^1.2.3",
+    "prosemirror-model": "^1.26.0",
+    "prosemirror-state": "^1.4.4",
+    "prosemirror-view": "^1.46.0"
+  }
+}

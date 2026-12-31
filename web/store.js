@@ -5,7 +5,7 @@ import { totalPoints } from '../src/core/points.js';
 
 export class Conflict extends Error {}
 const TOPIC = 'doc-manager';
-const OURS = /^(project\.json|library\.json|AGENTS\.md|docs\/[\w-]+\.html|comments\/[\w-]+\.json|points\/[\w-]+\.json)$/;
+const OURS = /^(project\.json|library\.json|(AGENTS|CLAUDE|README)\.md|docs\/[\w-]+\.html|comments\/[\w-]+\.json|points\/[\w-]+\.json)$/;
 
 const RETRY = [500, 1500, 4000, 8000]; // 読み込みが一時的に失敗したときに、待ってから試し直す間隔（ミリ秒）。休止中のサーバーの起動には 10 秒ほどかかる
 export async function call(method, url, body, raw) {
@@ -45,7 +45,10 @@ export class GitHubStore {
   }
 
   async create(name, title, files) {
-    const r = await call('POST', '/user/repos', { name, private: true, auto_init: true, description: 'doc-manager project' });
+    let r;
+    for (let n = 1; !r; n++) { // 同じ名前があれば、番号を付ける
+      try { r = await call('POST', '/user/repos', { name: n > 1 ? `${name}-${n}` : name, private: true, auto_init: true, description: title.slice(0, 300) }); } catch (e) { if (e.status !== 422 || n >= 9) throw e; }
+    }
     const id = r.full_name;
     let cur;
     for (let i = 0; ; i++) { // 作った直後は、まだ読めないことがある
@@ -98,8 +101,9 @@ export class LocalStore {
     });
   }
   async create(name, title, files) {
-    const all = await this.all(), id = `local/${name}`;
-    if (all[id]) throw new Error('同名のプロジェクトが存在');
+    const all = await this.all();
+    let id = `local/${name}`;
+    for (let n = 2; all[id]; n++) id = `local/${name}-${n}`;
     all[id] = { versions: [{ sha: '1', message: 'プロジェクトを作成', author: this.me.login, at: new Date().toISOString(), files: new Map(files), paths: [...files.keys()] }] };
     await idb.set('local', all);
     return id;

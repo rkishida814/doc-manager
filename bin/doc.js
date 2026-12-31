@@ -1,12 +1,21 @@
 #!/usr/bin/env node
 // AI（や人）がターミナルから原稿の一部だけを読み書きするための道具。プロジェクトのリポジトリを clone したフォルダで使う
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
-import { execFileSync } from 'node:child_process';
-import { splitBlocks, joinBlocks, plainOf, newId, toLines, parseJSON, levelsOf, levelOfBlock, tagOfLevel, depthOf, escapeHTML } from '../src/core/blocks.js';
+import { execFile, execFileSync } from 'node:child_process';
+import { promisify } from 'node:util';
+import path from 'node:path';
+import { splitBlocks, joinBlocks, plainOf, newId, toLines, parseJSON, levelsOf, levelOfBlock, tagOfLevel, depthOf, unescapeHTML } from '../src/core/blocks.js';
 import { unitsOf } from '../src/core/text.js';
+import { guideFiles, RUN } from '../src/core/guide.js';
 import { addDays, dayKey } from '../src/core/points.js';
 
-const USAGE = `使い方（プロジェクトのフォルダで実行）
+const USAGE = `doc は「${RUN}」の略
+
+プロジェクトを開く（どのフォルダでも可。gh でのログインが必要）
+  doc list                                プロジェクトの題名の一覧
+  doc open <題名>                         題名で探し、いまのフォルダの下に取得（取得済みなら最新にする）して、目次を表示
+
+原稿の読み書き（プロジェクトのフォルダで実行）
   doc outline                             文書と見出しの一覧
   doc read <id>                           見出しの id ならその節、段落の id ならその段落
   doc find <語>                           語を含む段落
@@ -19,9 +28,40 @@ const USAGE = `使い方（プロジェクトのフォルダで実行）
   doc save "<何をしたか>"                 commit と push`;
 
 const fail = (m) => { console.error(m); process.exit(1); };
-const [cmd, ...args] = process.argv.slice(2);
+const AUTH = ['-c', 'credential.https://github.com.helper=!gh auth git-credential']; // git の認証が未設定の PC では、gh のログインを使う
+let [cmd, ...args] = process.argv.slice(2);
 if (!cmd || cmd === 'help') { console.log(USAGE); process.exit(0); }
-if (!existsSync('project.json')) fail('project.json がありません。プロジェクトのフォルダで実行してください');
+
+// GitHub にある自分のプロジェクトを、題名で探す
+async function projects() {
+  const gh = async (...a) => (await promisify(execFile)('gh', a, { encoding: 'utf8', maxBuffer: 5e7 })).stdout;
+  let repos;
+  try { repos = (await gh('api', '--paginate', 'user/repos?per_page=100&sort=pushed', '--jq', '.[] | select(.topics | index("doc-manager")) | .full_name')).split('\n').filter(Boolean); } catch (e) { return fail(e.code === 'ENOENT' ? 'gh（GitHub CLI）がありません。https://cli.github.com から入れて、gh auth login を実行してください' : `GitHub から一覧を取得できません。gh auth status で確かめてください\n${e.stderr || e.message}`); }
+  return Promise.all(repos.map(async (repo) => {
+    const text = await gh('api', '-H', 'Accept: application/vnd.github.raw+json', `repos/${repo}/contents/project.json`).catch(() => '');
+    return { repo, title: parseJSON(text, {}).title || repo.split('/')[1] };
+  }));
+}
+const showList = (l) => l.map((x) => `  ${x.title}（${x.repo}）`).join('\n');
+if (cmd === 'list') { const l = await projects(); console.log(l.length ? showList(l) : 'プロジェクトなし'); process.exit(0); }
+if (cmd === 'open') {
+  const q = args.join(' ').normalize('NFKC').trim().toLowerCase(), l = await projects(), key = (s) => s.normalize('NFKC').toLowerCase();
+  if (!q) fail(`題名を指定してください\n${showList(l)}`);
+  const same = l.filter((x) => [x.title, x.repo, x.repo.split('/')[1]].some((s) => key(s) === q)), hit = same.length ? same : l.filter((x) => key(x.title).includes(q));
+  if (hit.length !== 1) fail(`${hit.length ? `「${args.join(' ')}」に当てはまるプロジェクトが複数あります。doc open <所有者/名前> で指定してください` : `「${args.join(' ')}」というプロジェクトはありません`}\n${showList(hit.length ? hit : l)}`);
+  const [{ repo, title }] = hit, dir = path.resolve(repo.split('/')[1]);
+  const git = (...a) => execFileSync('git', ['-C', dir, ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] });
+  if (existsSync(dir)) {
+    let from = '';
+    try { from = git('remote', 'get-url', 'origin').trim().replace(/\.git$/, ''); } catch { /* Git のフォルダではない */ }
+    if (!from.toLowerCase().endsWith(repo.toLowerCase())) fail(`同じ名前の別のフォルダがあります。別の場所で実行してください：${dir}`);
+    try { git(...AUTH, 'pull', '--ff-only', '-q'); } catch { fail(`最新にできませんでした。保存していない変更がないか、git status で確かめてください：${dir}`); }
+  } else try { execFileSync('gh', ['repo', 'clone', repo, dir, '--', '-q'], { stdio: ['ignore', 'ignore', 'inherit'] }); } catch { fail(`取得できませんでした：${repo}`); }
+  console.log(`${title} を開きました。以後のコマンドは、次のフォルダで実行：\n  ${dir}\n`);
+  process.chdir(dir);
+  cmd = 'outline';
+}
+if (!existsSync('project.json')) fail('project.json がありません。doc open <題名> で開くか、プロジェクトのフォルダで実行してください');
 const meta = JSON.parse(readFileSync('project.json', 'utf8'));
 const docs = meta.docs.map((d) => {
   const file = `docs/${d.id}.html`;
@@ -51,6 +91,19 @@ function check(html) {
   if (stack.length) fail(`閉じていないタグがあります：<${stack.pop()}>`);
   if (/<(?!\/?[a-zA-Z])/.test(html)) fail('「<」は &lt; と書いてください');
   return html;
+}
+// 対象の語句にコメントの印を付ける。書式の切れ目をまたぐときは、切れ目ごとに同じ印を付ける
+const fold = (s) => s.replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/\u00a0/g, ' ');
+function markQuote(html, quote, cid) {
+  const parts = html.split(/(<[^>]*>)/), at = []; // 奇数番目がタグ
+  let text = '';
+  parts.forEach((s, k) => { if (k % 2 === 0) for (const m of s.matchAll(/&(?:amp|lt|gt|quot|nbsp|#39);|[^]/g)) { at.push([k, m.index, m.index + m[0].length]); text += unescapeHTML(m[0]); } });
+  const i = quote ? fold(text).indexOf(fold(quote)) : -1;
+  if (i < 0) return null;
+  const span = new Map();
+  for (const [k, a, z] of at.slice(i, i + quote.length)) span.set(k, [span.get(k)?.[0] ?? a, z]);
+  for (const [k, [a, z]] of span) parts[k] = `${parts[k].slice(0, a)}<span data-c="${cid}">${parts[k].slice(a, z)}</span>${parts[k].slice(z)}`;
+  return parts.join('');
 }
 const marksIn = (html) => [...html.matchAll(/data-(refs|c|l)="([^"]*)"/g)].map((m) => `${m[1]}=${m[2]}`);
 const whoami = () => { try { return execFileSync('gh', ['api', 'user', '--jq', '.login'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { return fail('GitHub のユーザー名が分かりません。gh auth login を実行してください'); } };
@@ -110,18 +163,15 @@ const run = {
     for (const d of docs) for (const c of comments(d)) {
       if (c.resolved && args[0] !== 'all') continue;
       const b = d.blocks.find((x) => x.val.includes(`data-c="${c.id}"`));
-      const q = b?.val.match(new RegExp(`<span data-c="${c.id}">(.*?)</span>`));
-      console.log(`(${c.id}) ${d.title} [${b?.id || '本文から消えた箇所'}]「${q ? plainOf(q[1]) : ''}」\n  ${c.author}：${c.text}${(c.replies || []).map((r) => `\n    ${r.author}：${r.text}`).join('')}`);
+      const q = [...(b?.val || '').matchAll(new RegExp(`<span data-c="${c.id}">(.*?)</span>`, 'g'))].map((m) => m[1]).join('');
+      console.log(`(${c.id}) ${d.title} [${b?.id || '本文から消えた箇所'}]「${plainOf(q)}」\n  ${c.author}：${c.text}${(c.replies || []).map((r) => `\n    ${r.author}：${r.text}`).join('')}`);
     }
   },
   comment() {
     const [id, quote, text] = args, { d, i, b } = locate(id);
     if (!text) fail(USAGE);
-    const cid = newId('c'), q = escapeHTML(quote).replace(/&quot;/g, '"');
-    // タグの中ではない所から、対象の語句を探す
-    let done = false;
-    const val = b.val.split(/(<[^>]*>)/).map((s) => { if (done || s.startsWith('<') || !q || !s.includes(q)) return s; done = true; return s.replace(q, () => `<span data-c="${cid}">${q}</span>`); }).join('');
-    if (!done) fail('対象の語句が、この段落の中に（書式の切れ目をまたがずに）見つかりません');
+    const cid = newId('c'), val = markQuote(b.val, quote, cid);
+    if (!val) fail('対象の語句が、この段落の中に見つかりません。本文にあるとおりに書いてください（引用番号は含めない）');
     d.blocks[i].val = val;
     write(d);
     saveComments(d, [...comments(d), { id: cid, author: 'AI', at: new Date().toISOString(), text, replies: [] }]);
@@ -148,9 +198,13 @@ const run = {
     mkdirSync('points', { recursive: true });
     const days = parseJSON(existsSync(file) ? readFileSync(file, 'utf8') : '', {});
     writeFileSync(file, `${JSON.stringify(addDays(days, { [dayKey()]: { ai: 1 } }), null, 1)}\n`);
-    git('add', '--', ...new Set([...ours, 'points']));
-    git('commit', '-m', args.join(' ') || 'コメントはありません');
-    try { git('pull', '--rebase'); git('push'); } catch { fail('commit はしましたが、push できませんでした。git status で状態を確かめてください'); }
+    const guides = guideFiles(meta.title || path.basename(process.cwd()), (p) => (existsSync(p) ? readFileSync(p, 'utf8') : undefined));
+    for (const [p, t] of guides) writeFileSync(p, t);
+    git('add', '--', ...new Set([...ours, 'points', ...guides.map(([p]) => p)]));
+    let who = [];
+    try { git('config', 'user.email'); } catch { who = ['-c', `user.name=${me}`, '-c', `user.email=${me}@users.noreply.github.com`]; } // git の名前が未設定の PC
+    git(...who, 'commit', '-q', '-m', args.join(' ') || 'コメントはありません');
+    try { git(...who, ...AUTH, 'pull', '--rebase', '-q'); git(...AUTH, 'push', '-q'); } catch { fail('commit はしましたが、push できませんでした。git status で状態を確かめてください'); }
     console.log('保存完了');
   },
 };

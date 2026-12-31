@@ -15,6 +15,7 @@ import { fromDocx } from './docx-import.js';
 import { Reader } from './reader.js';
 import * as files from './files.js';
 import { newId } from '../src/core/blocks.js';
+import { repoName } from '../src/core/guide.js';
 import { RULES, dayKey, dayPoints, addDays } from '../src/core/points.js';
 
 const app = document.getElementById('app');
@@ -99,14 +100,13 @@ async function projects() {
 }
 async function create() {
   const v = await ask('新規プロジェクト', [
-    { label: 'プロジェクト名' },
-    { label: '保存先の名前（半角英数字とハイフン）', value: `paper-${dayKey().replace(/-/g, '')}`, note: S.me.trial ? '保存先：このブラウザ内のみ' : '同名の非公開リポジトリを GitHub に作成' },
+    { label: 'プロジェクト名', note: S.me.trial ? '保存先：このブラウザ内のみ' : '保存先：GitHub の非公開リポジトリ（自動で作成）' },
   ], '作成');
   if (!v) return;
-  const [title, name] = v;
-  if (!/^[\w.-]+$/.test(name)) throw new Error('保存先の名前に使える文字は、半角英数字とハイフンのみ');
+  const [title] = v;
+  if (!title) throw new Error('プロジェクト名を入力してください');
   toast('プロジェクトを作成中…', 20000);
-  const id = await S.store.create(name, title || name, newProjectFiles(title || name));
+  const id = await S.store.create(repoName(title, dayKey()), title, newProjectFiles(title));
   toast('作成完了');
   location.hash = `/${id}`;
 }

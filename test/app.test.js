@@ -217,4 +217,14 @@ test('段落を割る・つなぐ操作で、id が重ならない', () => {
   assert.equal(new Set(ids).size, ids.length); assert.ok(ids.every(Boolean));
   assert.ok(computeDiff(v.state.doc, base).changes.length);
 });
+test('既存のプロジェクトにも、保存のときに AI 向けの説明を追加する', async () => {
+  const files = new Map([...newProjectFiles('旧')].filter(([p]) => !/^(CLAUDE|README)\.md$/.test(p)).map(([p, t]) => [p, p === 'AGENTS.md' ? '# この原稿を AI が編集するときの決まり\n' : t]));
+  const id = await S.store.create('p1', '旧', files);
+  assert.equal(id, 'local/p1-2'); // 同じ名前があれば、番号を付ける
+  location.hash = `/${id}`; await wait(80);
+  const v = A.ed().view; v.dispatch(v.state.tr.insertText('text', v.state.doc.content.size - 1));
+  await A.save('');
+  const now = (await S.store.open(id)).files;
+  assert.match(now.get('AGENTS.md'), /npx --yes/); assert.match(now.get('CLAUDE.md'), /@AGENTS\.md/); assert.match(now.get('README.md'), /# 旧/);
+});
 test('途中で、隠れた失敗が起きていない', () => { assert.deepEqual(errors.map(String), []); dom.window.close(); setTimeout(() => process.exit(process.exitCode || 0), 50).unref(); });

@@ -2,8 +2,20 @@
 
 関連する文書を一つのプロジェクトにまとめ、版ごとの差分を見て、ボタン一つで GitHub に保存する文書アプリ。
 
+- 公開先：https://doc-manager-6aps.onrender.com
 - 状態：最初の版（v0.1）
 - ブラウザ：Chrome か Edge（手元のファイルへのリンクが、Safari と Firefox では使えない）
+
+## AI に原稿を読み書きさせる
+
+どの PC でも、doc-manager の取得や原稿の場所の指定は要らない。AI には「doc-manager の〈プロジェクト名〉にコメントして」のように頼む。
+必要なもの：Node.js 20 以上、git、ログイン済みの `gh`（GitHub CLI）。
+
+```bash
+npx --yes github:rkishida814/doc-manager open "<プロジェクト名>"
+```
+
+題名で原稿を探し、いまのフォルダの下に取得して、目次と以後の作業フォルダを表示する。続きの手順（必要な節だけを読む、コメントを付ける、保存する）は、取得したフォルダの `AGENTS.md` にある。題名の一覧は `list`、コマンドの一覧は `help`。
 
 ## 使い始める（自分の Mac）
 
@@ -54,7 +66,7 @@ docs/<文書>.html       本文。1 行 = 1 段落。行ごとに変わらない
 comments/<文書>.json   コメントと返信。1 行 = 1 件
 library.json          文献（CSL-JSON）。1 行 = 1 件
 points/<利用者>.json   日ごとの作業量。点数は src/core/points.js の表から計算する
-AGENTS.md             AI 向けの決まり
+AGENTS.md             AI 向けの決まり（CLAUDE.md、README.md とともに、保存のときに自動で追加・更新。元は src/core/guide.js）
 ```
 
 - 「差分を表示」の比較相手は、未保存の変更があれば最後の保存、なければひとつ前の版。
@@ -72,7 +84,7 @@ AGENTS.md             AI 向けの決まり
 ## AI
 
 - 画面：文字を選択して「AI」を押すと、目次と、選んだ段落だけをコピーする。
-- Claude Code など：プロジェクトのリポジトリを clone したフォルダで `node <doc-manager>/bin/doc.js` を使う。`outline`（目次）→ `read <id>`（必要な節だけ）→ `set <id>` → `save` の順に使い、全文を読まずに済む。使い方は `node bin/doc.js help`。
+- Claude Code など：上の「AI に原稿を読み書きさせる」のコマンド（中身は `bin/doc.js`）。
 
 ## Word との書式の対応
 

@@ -100,6 +100,11 @@ test('差分の印の位置', () => {
   assert.equal(dels.length, 3); assert.ok(changes.length >= 4);
   assert.deepEqual(computeDiff(base, parseDoc(T)).changes, []);
 });
+test('斜体だけの変更も差分に出る', () => {
+  const p = (s) => parseDoc(`<p id="x">${s}</p>`);
+  const { set, changes } = computeDiff(p("Student's <i>t</i>-test"), p("Student's t-test"));
+  assert.deepEqual(set.find().map((d) => d.type.attrs?.class), ['ins fmt']); assert.equal(changes.length, 1);
+});
 test('長い原稿でも、1 段落の変更なら差分は一瞬', () => {
   const big = Array.from({ length: 2000 }, (_, i) => `<p id="p${i}">${`word${i} lorem ipsum dolor sit amet `.repeat(20)}</p>`).join('\n');
   const a = parseDoc(big), b = parseDoc(big.replaceAll('dolor', 'DOLOR'));

@@ -89,7 +89,7 @@ dialog h2 { margin: 0 0 12px; font-size: 16px; }
 .show-comments [data-c] { background: #ffefb0; cursor: pointer; }
 .show-comments [data-c].cur { background: #ffd95c; }
 [data-l] { text-decoration: underline dotted #2a7a4b; text-underline-offset: .22em; cursor: pointer; }
-.ins { color: #c00000; text-decoration: underline; }
+.ins { color: #c00000; text-decoration: underline; } .ins.fmt { text-decoration-style: dotted; }
 del { color: #c00000; opacity: .6; }
 .ins-block { color: #c00000; box-shadow: -10px 0 0 -7px #c00000; }
 .del-block { color: #c00000; opacity: .6; text-decoration: line-through; }

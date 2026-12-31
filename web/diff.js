@@ -5,13 +5,15 @@ import { tokenize, diffTokens } from '../src/core/text.js';
 
 export const diffKey = new PluginKey('diff');
 
+const FMT = new Set(['b', 'i', 'u', 's', 'sub', 'sup', 'font', 'size', 'color']); // 書式だけの変更も、差分として示す
+const fmtOf = (n) => n.marks.filter((m) => FMT.has(m.type.name)).map((m) => `\u0001${m.type.name}${Object.values(m.attrs).join()}`).sort().join('');
 const tokCache = new WeakMap();
 function tokensOf(tb) { // 文字の並び → 語。from/to は段落の中の位置
   let t = tokCache.get(tb);
   if (t) return t;
   t = [];
   tb.forEach((n, off) => {
-    if (n.isText) { let p = off; for (const s of tokenize(n.text)) { t.push({ k: s, show: s, from: p, to: (p += s.length) }); } } else t.push({ k: `\u0000${n.type.name}${n.attrs.refs || ''}`, show: n.type.name === 'cite' ? '[文献]' : '↵', from: off, to: off + n.nodeSize });
+    if (n.isText) { let p = off; const f = fmtOf(n); for (const s of tokenize(n.text)) { t.push({ k: s + f, show: s, from: p, to: (p += s.length) }); } } else t.push({ k: `\u0000${n.type.name}${n.attrs.refs || ''}`, show: n.type.name === 'cite' ? '[文献]' : '↵', from: off, to: off + n.nodeSize });
   });
   tokCache.set(tb, t);
   return t;
@@ -36,7 +38,12 @@ function specsOf(node, base) {
       let bi = 0; // 新しい文の中で、ここまで進んだ語の数。消えた文字はこの位置に置く
       for (const [k, x, y] of diffTokens(a.map((t) => t.k), b.map((t) => t.k))) {
         if (k === '-') { specs.push({ del: a.slice(x, y).map((t) => t.show).join(''), at: start + (bi < b.length ? b[bi].from : tb.content.size) }); continue; }
-        if (k === '+') specs.push({ from: start + b[x].from, to: start + b[y - 1].to });
+        if (k === '+') {
+          const last = specs[specs.length - 1], at = start + b[x].from;
+          const same = last?.del !== undefined && last.at === at && last.del === b.slice(x, y).map((t) => t.show).join('');
+          if (same) specs.pop(); // 文字が同じなら、書式だけの変更。消した文字は出さない
+          specs.push({ from: at, to: start + b[y - 1].to, fmt: same });
+        }
         bi = y;
       }
     });
@@ -54,7 +61,7 @@ function decosOf(n, pos, b) {
   if (!b) return n.textContent.trim() || n.isAtom ? [Decoration.node(pos, pos + n.nodeSize, { class: 'ins-block' })] : [];
   return specsOf(n, b).map((q) => (q.del !== undefined
     ? Decoration.widget(pos + q.at, delEl(q.del), { side: -1, key: `d${q.at}:${q.del}`, ignoreSelection: true })
-    : Decoration.inline(pos + q.from, pos + q.to, { class: 'ins' })));
+    : Decoration.inline(pos + q.from, pos + q.to, { class: q.fmt ? 'ins fmt' : 'ins' })));
 }
 
 // prev：前に計算したときの { of: 文書, set: 位置をずらした印 }。ブロックの並びが同じなら、変わったブロックの印だけを差し替える

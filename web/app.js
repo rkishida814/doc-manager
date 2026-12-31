@@ -19,7 +19,7 @@ import { RULES, dayKey, dayPoints, addDays } from '../src/core/points.js';
 
 const app = document.getElementById('app');
 const S = {
-  me: null, store: null, p: null, eds: new Map(), cur: null, log: null, hist: null, reader: null, linking: null, diff: false,
+  me: null, store: null, p: null, eds: new Map(), cur: null, log: null, hist: null, reader: null, linking: null, diff: false, prior: new Map(),
   zoom: +(localStorage.zoom || 1), speed: +(localStorage.speed || 500), side: localStorage.side ?? (localStorage.comments === '0' ? '' : 'comments'),
 };
 const pt = (n) => `${n.toLocaleString()} pt`;
@@ -121,7 +121,7 @@ function leave() {
   S.hist?.ed.destroy();
   S.eds.forEach((e) => e.ed.destroy());
   S.eds.clear();
-  Object.assign(S, { p: null, cur: null, log: null, hist: null, linking: null, diff: false });
+  Object.assign(S, { p: null, cur: null, log: null, hist: null, linking: null, diff: false, prior: new Map() });
 }
 async function openProject(id) {
   app.replaceChildren(h('div.projects', {}, h('p', {}, '最新の版を読み込み中…')));
@@ -423,12 +423,14 @@ async function save(message) {
   const { p } = S;
   if (p.saving) return;
   ui.status.textContent = '保存しています…';
+  const old = new Map(p.meta.docs.map((d) => [d.id, p.baseText(d.id)]));
   try {
     const r = await p.save(message);
     if (S.p !== p || !r) return;
     if (r.none) toast('前回の保存からの変更なし');
     else toast(`保存完了${r.gained ? `　+${r.gained} pt` : ''}${r.conflicts ? `　同じ段落の同時編集：${r.conflicts} か所。コメントを確認してください` : ''}`, r.conflicts ? 9000 : 4000);
     S.log = null;
+    old.forEach((t, id) => { if (t && t !== p.baseText(id)) S.prior.set(id, t); }); // 保存しても、差分の印は消さない
     if (!S.hist) applyDiff();
     drawTabs();
     drawComments();
@@ -447,16 +449,31 @@ function savePanel(box) {
   return [
     msg,
     h('div.row', { style: 'margin-top:8px' }, h('button.main.grow', { onclick: go }, '保存（⌘S）'),
-      h('button', { class: S.diff && !S.hist ? 'on' : '', onclick: () => { const past = S.hist; if (past) closeHistory(); S.diff = past ? true : !S.diff; applyDiff(); box.redraw(); } }, '最後の保存との差分')),
+      h('button', { class: S.diff && !S.hist ? 'on' : '', onclick: () => { const past = S.hist; if (past) closeHistory(); setDiff(past ? true : !S.diff); box.redraw(); } }, '差分を表示')),
     h('h3', {}, `「${meta().title}」の版`), list,
   ];
 }
+function setDiff(on) {
+  S.diff = on;
+  S.prior.clear();
+  applyDiff();
+}
+// 比較相手は、未保存の変更があれば最後の保存。なければ、ひとつ前の版（S.prior）
 function applyDiff() {
   const v = ed()?.view;
   if (!v) return;
-  const base = S.diff ? S.p.baseText(S.cur) : null;
+  const saved = S.p.baseText(S.cur), prior = S.prior.get(S.cur), base = S.diff ? prior || saved : null;
+  if (S.diff && !prior && saved && S.p.text(S.cur) === saved) guard(loadPrior)(S.cur);
   if (base) setBase(v, parseDoc(base)); else if (diffKey.getState(v.state).base) setBase(v, null);
-  drawBanner(S.diff ? ['最後の保存との差分', jump(() => ed()), h('button', { onclick: () => { S.diff = false; applyDiff(); } }, '非表示')] : null);
+  drawBanner(S.diff ? [prior ? 'ひとつ前の版との差分' : '最後の保存との差分', jump(() => ed()), h('button', { onclick: () => setDiff(false) }, '非表示')] : null);
+}
+async function loadPrior(id) {
+  const { p } = S, saved = p.baseText(id), path = `docs/${id}.html`;
+  const rows = S.log?.id === id ? S.log.rows : await S.store.log(p.id, path);
+  const text = rows[1] && await S.store.read(p.id, rows[1].sha, path);
+  if (!text || S.p !== p || !S.diff || S.prior.has(id) || p.baseText(id) !== saved || p.text(id) !== saved) return; // 読み込む間に、状態が変わった
+  S.prior.set(id, text);
+  if (S.cur === id && !S.hist && !S.reader) applyDiff();
 }
 function drawBanner(kids) {
   ui.banner.hidden = !kids;
@@ -903,7 +920,7 @@ async function importWord() {
   if (JSON.stringify(r.levels) !== JSON.stringify(S.p.levels)) S.p.meta.levels = r.levels;
   if (S.hist) closeHistory();
   if (!v.id) show(S.p.addDoc(v.title, text, r.comments, r.style));
-  else { show(v.id); meta().style = r.style; S.p.takeVersion(S.cur, text, r.comments); S.diff = true; applyDiff(); drawComments(); }
+  else { show(v.id); meta().style = r.style; S.p.takeVersion(S.cur, text, r.comments); setDiff(true); drawComments(); }
   ed().renumber(true);
   restyle();
   changed();

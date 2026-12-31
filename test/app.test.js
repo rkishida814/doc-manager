@@ -53,11 +53,15 @@ test('作る → 書く → 保存 → 版の差分 → 戻す', async () => {
   assert.equal(S.p.points, 100 + 10); // 13 語 = 量 26
   select('slowly'); type('quickly');
   hover('save'); await wait();
-  click('最後の保存との差分'); await wait();
+  click('差分を表示'); await wait();
   assert.equal($('.ProseMirror .ins').textContent, 'quickly');
   assert.equal($('.ProseMirror del').textContent, 'slowly');
   await A.save('');
-  assert.equal($$('.ProseMirror .ins').length, 0);
+  assert.equal($('.ProseMirror .ins').textContent, 'quickly'); // 保存しても消えない
+  assert.match($('.banner').textContent, /ひとつ前の版/);
+  click('非表示', $('.banner')); assert.equal($$('.ProseMirror .ins').length, 0);
+  hover('save'); await wait(); click('差分を表示'); await wait(50); // 保存済みでも、ひとつ前の版と比べる
+  assert.equal($('.ProseMirror .ins').textContent, 'quickly');
   hover('save'); await wait();
   assert.match($('.pop').textContent, /コメントはありません.*1 回目.*プロジェクトを作成/s);
   await A.openHistory(0);

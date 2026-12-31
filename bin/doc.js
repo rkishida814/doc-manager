@@ -24,7 +24,7 @@ const USAGE = `doc は「${RUN}」の略
   doc comments [all]                      未解決の（all ならすべての）コメント
   doc comment <id> "<対象の語句>" "<コメント>"
   doc reply <コメントの id> "<返信>"
-  doc save "<何をしたか>"                 commit と push`;
+  doc save                                commit と push（変更の内容は自動で記録）`;
 
 const fail = (m) => { console.error(m); process.exit(1); };
 
@@ -136,6 +136,20 @@ const comPath = (d) => `comments/${d.id}.json`;
 const comments = (d) => parseJSON(existsSync(comPath(d)) ? readFileSync(comPath(d), 'utf8') : '', []);
 const saveComments = (d, list) => { mkdirSync('comments', { recursive: true }); writeFileSync(comPath(d), toLines(list)); };
 
+// 保存の記録。コマンドに説明を書かずに済むよう、前の保存との違いから作る（コマンドが毎回同じなら、AI のアプリでの実行の許可が一度で済む）
+function summary() {
+  const old = (p) => quiet('git', ['show', `HEAD:${p}`], { maxBuffer: 5e7 }), ids = (l) => l.flatMap((c) => (c.replies || []).map((r) => r.id));
+  let c = 0, r = 0, n = 0;
+  for (const d of docs) {
+    const a = parseJSON(old(comPath(d)), []), b = comments(d), had = new Set(a.map((x) => x.id)), re = new Set(ids(a));
+    c += b.filter((x) => !had.has(x.id)).length;
+    r += ids(b).filter((x) => !re.has(x)).length;
+    const was = new Map(splitBlocks(old(d.file)).map((x) => [x.id, plainOf(x.val)])), now = new Set(d.blocks.map((x) => x.id));
+    n += d.blocks.filter((x) => was.get(x.id) !== plainOf(x.val)).length + [...was.keys()].filter((x) => !now.has(x)).length;
+  }
+  return `AI：${[c && `コメント ${c} 件`, r && `返信 ${r} 件`, n && `本文 ${n} 段落`].filter(Boolean).join('、') || '編集'}`;
+}
+
 const run = {
   outline() {
     console.log(`レイアウトレベル：${levels.map((l) => `${l.name} = <${tagOfLevel(l.id)}${tagOfLevel(l.id) === 'h5' ? ` data-lv="${l.id}"` : ''}>`).join('、')}`);
@@ -219,7 +233,7 @@ const run = {
     const git = (...a) => execFileSync('git', a, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] });
     const ours = ['project.json', 'library.json', 'docs', 'comments', 'points'].filter((p) => existsSync(p));
     if (!git('status', '--porcelain', '--', ...ours).trim()) { console.log('変更なし'); return; }
-    const { name: me } = await login(), file = `points/${me}.json`;
+    const note = args.join(' ') || summary(), { name: me } = await login(), file = `points/${me}.json`;
     mkdirSync('points', { recursive: true });
     const days = parseJSON(existsSync(file) ? readFileSync(file, 'utf8') : '', {});
     writeFileSync(file, `${JSON.stringify(addDays(days, { [dayKey()]: { ai: 1 } }), null, 1)}\n`);
@@ -228,9 +242,9 @@ const run = {
     git('add', '--', ...new Set([...ours, 'points', ...guides.map(([p]) => p)]));
     let who = [];
     try { git('config', 'user.email'); } catch { who = ['-c', `user.name=${me}`, '-c', `user.email=${me}@users.noreply.github.com`]; } // git の名前が未設定の PC
-    git(...who, 'commit', '-q', '-m', args.join(' ') || 'コメントはありません');
+    git(...who, 'commit', '-q', '-m', note);
     try { git(...who, ...AUTH, 'pull', '--rebase', '-q'); git(...AUTH, 'push', '-q'); } catch { fail('commit はしましたが、push できませんでした。git status で状態を確かめてください'); }
-    console.log('保存完了');
+    console.log(`保存完了（${note}）`);
   },
 };
 if (!Object.hasOwn(run, cmd)) fail(USAGE);

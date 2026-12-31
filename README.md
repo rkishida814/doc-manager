@@ -17,6 +17,12 @@ npx --yes github:rkishida814/doc-manager open "<プロジェクト名>"
 
 題名で原稿を探し、いまのフォルダの下に取得して、目次と以後の作業フォルダを表示する。続きの手順（必要な節だけを読む、コメントを付ける、保存する）は、取得したフォルダの `AGENTS.md` にある。題名の一覧は `list`、コマンドの一覧は `help`。
 
+保存のたびに AI のアプリから実行の許可を求められるときは、次の 1 行を「常に許可」に登録する。保存は毎回この形で実行される。Antigravity では Settings → Permissions → Terminal commands → Add → Allow。
+
+```bash
+npx --yes github:rkishida814/doc-manager save
+```
+
 ## 使い始める（自分の Mac）
 
 ```bash

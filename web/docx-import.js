@@ -1,7 +1,8 @@
 // Word → 原稿。読み取れないものは、黙って捨てずに notes で知らせる
-import { escapeHTML, newId } from '../src/core/blocks.js';
+import { escapeHTML, newId, tagOfLevel, DEFAULT_LEVELS } from '../src/core/blocks.js';
 import { addItems } from './cite.js';
 import { LATIN, JAPANESE } from './schema.js';
+import { CELL, LEVEL_STYLE, diffFmt, levelStyle, strFmt } from './format.js';
 
 const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
 const kids = (e, n) => [...(e?.children || [])].filter((c) => c.namespaceURI === W && (!n || c.localName === n));
@@ -11,29 +12,30 @@ const val = (e, k = 'val') => e?.getAttributeNS(W, k) ?? null;
 const on = (e) => Boolean(e) && !['0', 'false', 'none'].includes(val(e));
 const unb64 = (s) => new TextDecoder().decode(Uint8Array.from(atob(s), (c) => c.charCodeAt(0)));
 
-export async function fromDocx(file, library) {
+// known：プロジェクトで決めてあるレイアウトレベル。無ければ、Word の見出しの名前と書式から作る
+export async function fromDocx(file, library, known) {
   const zip = await window.JSZip.loadAsync(file);
   const read = async (n) => { const f = zip.file(n); return f ? new DOMParser().parseFromString(await f.async('string'), 'application/xml') : null; };
   const doc = await read('word/document.xml');
-  if (!doc) throw new Error('Word ファイル（.docx）として読めませんでした');
+  if (!doc) throw new Error('Word ファイル（.docx）として読み込み不可');
   const [styles, cm, cmEx] = [await read('word/styles.xml'), await read('word/comments.xml'), await read('word/commentsExtended.xml')];
 
   const lost = {};
   const miss = (k) => { lost[k] = (lost[k] || 0) + 1; };
 
-  // 見出しの段階（スタイルのアウトラインレベル。基にしたスタイルもたどる）
+  // 見出しのレベル（スタイルのアウトラインレベル。基にしたスタイルもたどる）。0 はタイトル、1〜9 は見出し
   const st = new Map(styles ? all(styles, 'style').map((s) => [val(s, 'styleId'), s]) : []);
   const levelOf = (p) => {
     const pr = kid(p, 'pPr');
     const own = val(kid(pr, 'outlineLvl'));
-    if (own !== null && +own < 9) return Math.min(3, +own + 1);
+    if (own !== null && +own < 9) return +own + 1;
     let id = val(kid(pr, 'pStyle'));
     for (let n = 0; id && n < 10; n++) {
       const s = st.get(id);
       if (!s) return null;
       if (/^title$/i.test(val(kid(s, 'name')) || '')) return 0;
       const l = val(kid(kid(s, 'pPr'), 'outlineLvl'));
-      if (l !== null) return +l < 9 ? Math.min(3, +l + 1) : null;
+      if (l !== null) return +l < 9 ? +l + 1 : null;
       id = val(kid(s, 'basedOn'));
     }
     return null;
@@ -50,7 +52,70 @@ export async function fromDocx(file, library) {
   const font = count((p) => val(kid(p, 'rFonts'), 'ascii'), dFont);
   const jaFont = count((p) => val(kid(p, 'rFonts'), 'eastAsia'), val(kid(nr, 'rFonts'), 'eastAsia'));
   const JN = { 'ＭＳ 明朝': 'MS Mincho', 'ＭＳ ゴシック': 'MS Gothic', '游明朝': 'Yu Mincho', '游ゴシック': 'Yu Gothic' };
-  const style = { latin: LATIN.includes(font) ? font : 'Times New Roman', ja: JAPANESE.includes(JN[jaFont] || jaFont) ? JN[jaFont] || jaFont : 'MS Mincho', size, line: 1.5 };
+  const style = { latin: LATIN.includes(font) ? font : 'Times New Roman', ja: JAPANESE.includes(JN[jaFont] || jaFont) ? JN[jaFont] || jaFont : 'MS Mincho', size };
+
+  // 段落の設定。docDefaults → 段落スタイル（基にしたスタイルから順に） → 段落への直接の指定、の順に上書きする
+  const chainOf = (p) => { const a = []; let s = st.get(val(kid(kid(p, 'pPr'), 'pStyle'))) || normal; while (s && a.length < 12) { a.unshift(s); s = st.get(val(kid(s, 'basedOn'))); } return a; };
+  const dpr = styles && kid(kid(kid(styles.documentElement, 'docDefaults'), 'pPrDefault'), 'pPr');
+  const JC = { left: 'left', start: 'left', center: 'center', right: 'right', end: 'right', both: 'justify', distribute: 'justify' };
+  const r2 = (x) => Math.round(x * 100) / 100, tw = (v) => r2(+v / 20 / size), lines = (v) => r2(+v / 240);
+  const layoutOf = (p) => {
+    const o = { align: 'left', left: 0, right: 0, first: 0, before: 0, after: 0, line: 1 };
+    for (const pr of [dpr, ...chainOf(p).map((s) => kid(s, 'pPr')), kid(p, 'pPr')]) {
+      if (!pr) continue;
+      const jc = JC[val(kid(pr, 'jc'))], ind = kid(pr, 'ind'), sp = kid(pr, 'spacing');
+      if (jc) o.align = jc;
+      if (ind) {
+        const get = (...ks) => { for (const k of ks) { const c = val(ind, `${k}Chars`); if (+c) return r2(+c / 100); } for (const k of ks) { const v = val(ind, k); if (v !== null) return tw(v); } return ks.some((k) => val(ind, `${k}Chars`) !== null) ? 0 : null; };
+        const left = get('left', 'start'), right = get('right', 'end'), first = get('firstLine'), hang = get('hanging');
+        if (left !== null) o.left = Math.max(0, left);
+        if (right !== null) o.right = Math.max(0, right);
+        if (hang) o.first = -hang; else if (first !== null || hang !== null) o.first = first || 0;
+      }
+      if (sp) {
+        for (const k of ['before', 'after']) { const v = val(sp, k), l = val(sp, `${k}Lines`); if (v !== null) o[k] = lines(v); else if (l !== null) o[k] = r2(+l / 100); }
+        const l = val(sp, 'line'), rule = val(sp, 'lineRule');
+        if (l !== null) o.line = !rule || rule === 'auto' ? lines(l) : r2(+l / 20 / size / 1.15); // 固定値・最小値は、近い倍数にする
+      }
+    }
+    return o;
+  };
+  // 見出しの文字の書式（いちばん長く使われているもの）
+  const most = (rows, d) => { const m = new Map(); for (const [k, n] of rows) m.set(k, (m.get(k) || 0) + n); return [...m].sort((a, b) => b[1] - a[1])[0]?.[0] ?? d; };
+  const len = (e) => all(e, 't').reduce((s, t) => s + t.textContent.length, 0);
+  const headText = (p) => {
+    const base2 = [base, ...chainOf(p).map((s) => kid(s, 'rPr'))];
+    const last = (own, k, f) => { let x = null; for (const pr of [...base2, own]) { const e = kid(pr, k); if (e) x = f(e); } return x; };
+    const rs = all(p, 'r').map((r) => [kid(r, 'rPr'), len(r)]).filter((x) => x[1]);
+    if (!rs.length) rs.push([null, 1]);
+    return { b: most(rs.map(([o, n]) => [last(o, 'b', on) ? 1 : 0, n])), i: most(rs.map(([o, n]) => [last(o, 'i', on) ? 1 : 0, n])), size: most(rs.map(([o, n]) => [last(o, 'sz', (e) => +val(e) / 2) || 10, n])) };
+  };
+  // いちばん多く使われている段落設定を、文書全体・レベルごとの設定にする。違う段落だけが、個別の設定を持つ
+  let inBib = 0;
+  const counted = (p) => { // 表の中と文献リストは数えない
+    for (let e = p.parentElement; e; e = e.parentElement) if (e.localName === 'tbl' || (e.localName === 'sdt' && val(kid(kid(e, 'sdtPr'), 'tag')) === 'MENDELEY_BIBLIOGRAPHY')) return false;
+    const d = all(p, 'fldChar').reduce((n, x) => n + ({ begin: 1, end: -1 }[val(x, 'fldCharType')] || 0), 0), was = inBib;
+    if (was || all(p, 'instrText').some((x) => /Mendeley Bibliography|ZOTERO_BIBL/i.test(x.textContent))) { inBib = Math.max(0, was + d); return false; }
+    return true;
+  };
+  const flat = all(doc, 'p').filter(counted).map((p) => ({ p, n: levelOf(p), len: len(p), o: layoutOf(p) }));
+  const common = (rows) => Object.fromEntries(Object.keys(rows[0].o).map((k) => [k, most(rows.map((x) => [x.o[k], x.len]))]));
+  const bodies = flat.filter((x) => x.n === null && x.len);
+  Object.assign(style, bodies.length ? common(bodies) : layoutOf(doc.documentElement));
+  const heads = flat.filter((x) => x.n !== null && x.len);
+  for (const x of heads) Object.assign(x.o, headText(x.p));
+  const levels = structuredClone(known || DEFAULT_LEVELS), lvId = new Map();
+  if (heads.some((x) => x.n === 0)) { if (!levels.some((l) => l.id === 't')) levels.unshift({ id: 't', name: 'タイトル' }); lvId.set(0, 't'); }
+  for (let n = 1; n <= Math.max(0, ...heads.map((x) => x.n)); n++) {
+    const s = [...st.values()].find((e) => new RegExp(`^heading ${n}$`, 'i').test(val(kid(e, 'name')) || '')), alias = val(kid(s, 'aliases'))?.split(',')[0].trim();
+    let l = levels.filter((x) => x.id !== 't')[n - 1];
+    if (!l) levels.push(l = { id: newId('v'), name: alias || `見出し ${n}` }); else if (alias && !known) l.name = alias;
+    lvId.set(n, l.id);
+  }
+  for (const [n, id] of lvId) {
+    const l = levels.find((x) => x.id === id), rows = heads.filter((x) => x.n === n);
+    if (rows.length && !known?.some((x) => x.id === id)) l.style = diffFmt(common(rows), { ...style, ...LEVEL_STYLE });
+  }
 
   // コメント
   const cmap = new Map(), comments = [];
@@ -103,8 +168,8 @@ export async function fromDocx(file, library) {
       if (v === 'subscript') h = `<sub>${h}</sub>`; else if (v === 'superscript') h = `<sup>${h}</sup>`;
       if (on(kid(p, 'strike'))) h = `<s>${h}</s>`;
       if (on(kid(p, 'u'))) h = `<u>${h}</u>`;
-      if (on(kid(p, 'i')) && !heading) h = `<i>${h}</i>`;
-      if (on(kid(p, 'b')) && !heading) h = `<b>${h}</b>`;
+      if (on(kid(p, 'i')) && !heading?.i) h = `<i>${h}</i>`;
+      if (on(kid(p, 'b')) && !heading?.b) h = `<b>${h}</b>`;
       if (col && /^[0-9a-f]{6}$/i.test(col) && col !== '000000') h = `<span data-color="#${col.toLowerCase()}">${h}</span>`;
       if (s && +s / 2 !== size && !heading) h = `<span data-pt="${+s / 2}">${h}</span>`;
       if (f && f !== font && [...LATIN, ...JAPANESE].includes(f)) h = `<span data-font="${escapeHTML(f)}">${h}</span>`;
@@ -135,11 +200,11 @@ export async function fromDocx(file, library) {
     return h;
   };
   const para = (p, inCell) => {
-    const pr = kid(p, 'pPr'), level = inCell ? null : levelOf(p);
-    if (kid(pr, 'numPr') && level === null) miss('箇条書きの記号・番号');
-    const jc = { center: 'center', right: 'right', end: 'right', both: 'justify' }[val(kid(pr, 'jc'))];
-    const tag = level === null ? 'p' : `h${level + 1}`;
-    return `<${tag}${inCell ? '' : ` id="${newId()}"`}${jc && jc !== 'justify' ? ` data-align="${jc}"` : ''}>${inlines(p, level !== null)}</${tag}>`;
+    const n = inCell ? null : levelOf(p), lv = n === null ? null : lvId.get(n) ?? levels[levels.length - 1].id;
+    if (kid(kid(p, 'pPr'), 'numPr') && n === null) miss('箇条書きの記号・番号');
+    const tag = lv === null ? 'p' : tagOfLevel(lv), head = lv === null ? null : headText(p);
+    const { align, ...fmt } = diffFmt({ ...layoutOf(p), ...head }, inCell ? CELL : lv === null ? style : { ...style, ...levelStyle(levels, lv) }), f = strFmt(fmt);
+    return `<${tag}${inCell ? '' : ` id="${newId()}"`}${align ? ` data-align="${align}"` : ''}${f ? ` data-fmt="${f}"` : ''}${tag === 'h5' ? ` data-lv="${lv}"` : ''}>${inlines(p, head)}</${tag}>`;
   };
   const table = (t) => {
     const rows = kids(t, 'tr').map((tr) => { let ci = 0; return kids(tr, 'tc').map((tc) => { const pr = kid(tc, 'tcPr'), cs = +(val(kid(pr, 'gridSpan')) || 1), vm = kid(pr, 'vMerge'); const o = { tc, cs, ci, cont: vm && val(vm) !== 'restart', rs: 1 }; ci += cs; return o; }); });
@@ -171,5 +236,5 @@ export async function fromDocx(file, library) {
     const p = [...x.getElementsByTagName('*')].find((e) => e.getAttribute('name') === 'MENDELEY_CITATIONS_STYLE');
     try { mendeley = JSON.parse(p.getAttribute('value')); if (mendeley.id) mendeley.id = mendeley.id.replace(/^http:/, 'https:'); } catch { /* 設定が無い */ }
   }
-  return { text: out.join('\n') + '\n', comments, style, mendeley, notes: Object.entries(lost).map(([k, n]) => `${k} ${n} か所`) };
+  return { text: out.join('\n') + '\n', comments, style, levels, mendeley, notes: Object.entries(lost).map(([k, n]) => `${k} ${n} か所`) };
 }

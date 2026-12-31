@@ -2,12 +2,12 @@
 import { idb } from './idb.js';
 import { Conflict } from './store.js';
 import { parseDoc, docText } from './schema.js';
-import { splitBlocks, joinBlocks, merge3, newId, toLines, parseJSON, writtenUnits, alignIds } from '../src/core/blocks.js';
+import { splitBlocks, joinBlocks, merge3, newId, toLines, parseJSON, writtenUnits, alignIds, levelsOf } from '../src/core/blocks.js';
+import { STYLE } from './format.js';
 import { mergeFiles, mergeComments } from '../src/core/merge.js';
 import { addDays, dayKey, totalPoints } from '../src/core/points.js';
 
 export const NO_MESSAGE = 'コメントはありません';
-export const STYLE = { latin: 'Times New Roman', ja: 'MS Mincho', size: 12, line: 1.5 };
 const docPath = (id) => `docs/${id}.html`, comPath = (id) => `comments/${id}.json`;
 const EMPTY = () => `<p id="${newId()}"></p>\n`;
 
@@ -19,19 +19,20 @@ export const AGENTS = `# この原稿を AI が編集するときの決まり
   - \`doc read <id>\`：見出しの id ならその節、段落の id ならその段落だけ
   - \`doc find <語>\`：語を含む段落
   - \`doc set <id>\`：段落の中身を、標準入力の文で置き換える
-  - \`doc insert <id>\`：その後ろに、標準入力の段落を足す　\`doc rm <id>\`：段落を消す
+  - \`doc insert <id>\`：その後ろに、標準入力の段落を追加　\`doc rm <id>\`：段落を削除
   - \`doc comments\`、\`doc comment <id> "<対象の語句>" "<コメント>"\`、\`doc reply <コメントの id> "<返信>"\`
   - \`doc save "<何をしたか>"\`：commit と push。AI との作業 1 回として記録される
-- \`id\`、\`<cite data-refs>\`（引用）、\`<span data-c>\`（コメント）、\`<span data-l>\`（対応付け）は、消したり書き換えたりしない。
+- \`id\`、\`<cite data-refs>\`（引用）、\`<span data-c>\`（コメント）、\`<span data-l>\`（紐付け）は、削除も書き換えもしない。
+- 見出しは \`<h1>\`〜\`<h5 data-lv>\`。レイアウトレベルの名前と順番は \`project.json\` の \`levels\`（無ければ初期値）。
+- \`data-fmt\`（その段落の書式）と \`data-scope\`（見出し以下の範囲の書式）は、書式の変更を頼まれたとき以外は変えない。
 `;
 
 export function newProjectFiles(title) {
-  const docs = [{ id: 'manuscript', title: '原稿', style: STYLE }, { id: 'response', title: '査読回答', style: STYLE }];
+  const docs = [{ id: 'manuscript', title: '原稿', style: STYLE }];
   const p = { title, docs, cats: [{ id: 'fig', name: '図', parent: null }, { id: 'pdf', name: '参考文献', parent: null }], refs: [] };
   return new Map([
     ['project.json', `${JSON.stringify(p, null, 1)}\n`], ['library.json', '[]\n'], ['AGENTS.md', AGENTS],
-    ['docs/manuscript.html', `<h1 id="${newId()}"></h1>\n${EMPTY()}`], ['docs/response.html', EMPTY()],
-    ['comments/manuscript.json', '[]\n'], ['comments/response.json', '[]\n'],
+    ['docs/manuscript.html', `<h1 id="${newId()}"></h1>\n${EMPTY()}`], ['comments/manuscript.json', '[]\n'],
   ]);
 }
 
@@ -80,8 +81,10 @@ export class Project {
     for (const k of ['docs', 'cats', 'refs']) this.meta[k] ||= [];
     this.library = new Map(parseJSON(files.get('library.json'), []).map((x) => [x.id, x]));
     this.comments = new Map(this.meta.docs.map((d) => [d.id, parseJSON(files.get(comPath(d.id)), [])]));
+    this.old4 = null;
     this.texts = new Map(this.meta.docs.map((d) => [d.id, files.get(docPath(d.id)) || EMPTY()]));
   }
+  get levels() { return levelsOf(this.meta, this.old4 ||= [...this.texts.values()].filter((t) => /^<h4[ >]/m.test(t))); }
   text(id) { return this.ui.text(id) ?? this.texts.get(id); }
   baseText(id) { return this.base.get(docPath(id)); }
 
@@ -166,6 +169,10 @@ export class Project {
     }
   }
 
+  removeDoc(id) { // 一覧から除くだけで、保存先のファイルと過去の版は残る
+    this.meta.docs = this.meta.docs.filter((d) => d.id !== id);
+    this.draftSoon();
+  }
   addDoc(title, text, comments = [], style = STYLE) {
     const id = newId('d');
     this.meta.docs.push({ id, title, style });

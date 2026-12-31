@@ -1,0 +1,172 @@
+// カーソルを 0.3 秒止めると、すぐ近くに出るアイコン（スライドクリエイターの zoom-pop.js と同じ動き）。
+// 乗せるとボタンの並びに開き、ボタンに乗せるとパネルが出る。40 px より離れる・押す・キーを打つと消える
+import { h } from './ui.js';
+
+const WAIT = 300; // 止めてから出すまで（ミリ秒）
+const STILL = 3; // この距離（px）までの揺れは、止まっているとみなす
+const AWAY = 40; // アイコンからこの距離（px）より離れたら消す
+const CLOSE = 500; // 離れて折りたたんだあと、カーソルが遠くにあるときに消すまで（ミリ秒）
+const SWITCH = 120; // ボタンに乗せてからパネルを出すまで（ミリ秒）。通り過ぎただけでは出さない
+const GAP = 14, SIZE = 28;
+
+// host: アイコンを置く要素、area(): 出してよい範囲の要素、avoid(): 重ねない要素、
+// defs: [{ icon, title, side: -1 左 | 1 右, below, bar?: 要素（アイコンの隣に開く）, onopen?, items: [{ name, title, icon, panel?(box), click? }] }]
+export function createPops(host, { area, avoid, defs }) {
+  const off = new window.AbortController(), on = (t, k, f, o) => t.addEventListener(k, f, { signal: off.signal, ...o });
+  let last = null, target = null, ready = false, folded = false, dragging = false, waiting, closing, switching;
+  const items = new Map();
+
+  const pops = defs.map((d) => {
+    const bar = h('span.zp-bar'), el = h('div.zp', { hidden: true, class: d.bar ? 'keep' : '' }, h('span.zp-icon', { title: d.title }, d.icon), d.bar, bar, h('span.dot', { hidden: true }));
+    const p = { d, el, cur: null, panel: null };
+    for (const x of d.items) {
+      const btn = h('button', { type: 'button', title: x.title, 'aria-label': x.title, 'data-item': x.name }, x.icon), box = { btn };
+      const it = { ...x, p, btn, box };
+      box.redraw = () => { if (p.cur === it) fill(p); };
+      on(btn, 'mouseenter', () => { clearTimeout(switching); if (p.cur !== it) switching = setTimeout(() => showPanel(p, it), SWITCH); });
+      on(btn, 'mouseleave', () => clearTimeout(switching));
+      on(btn, 'click', () => { clearTimeout(switching); if (x.click) { x.click(); hide(); } else showPanel(p, it); });
+      items.set(x.name, it);
+      bar.append(btn);
+    }
+    on(el, 'mousedown', (e) => { dragging = Boolean(e.target.closest('input[type=range]')); if (!e.target.closest('input,select,textarea,label,summary,[draggable]')) e.preventDefault(); }); // 本文の選択を保つ
+    on(el, 'mouseenter', () => open(p));
+    on(el, 'mouseleave', () => fold(p));
+    host.append(el);
+    return p;
+  });
+  const shown = () => pops.filter((p) => !p.el.hidden);
+  // パネルの入力欄を使っている間は、離れても閉じない
+  const held = () => { const a = document.activeElement; return Boolean(a?.closest('.zp') && /^(SELECT|TEXTAREA|INPUT)$/.test(a.tagName) && !/^(range|checkbox)$/.test(a.type)); };
+
+  function open(p) {
+    clearTimeout(closing);
+    for (const q of shown()) if (q !== p) shut(q);
+    if (p.el.classList.contains('open')) return;
+    p.el.classList.add('open');
+    p.d.onopen?.();
+  }
+  function shut(p) {
+    p.el.classList.remove('open');
+    p.panel?.remove();
+    p.cur?.btn.classList.remove('sel');
+    p.panel = p.cur = null;
+  }
+  function showPanel(p, it) {
+    if (p.cur === it) return;
+    p.panel?.remove();
+    p.cur?.btn.classList.remove('sel');
+    p.cur = it;
+    p.panel = null;
+    it.btn.classList.add('sel');
+    if (!it.panel) return;
+    p.panel = h('div.pop');
+    p.el.append(p.panel);
+    fill(p);
+  }
+  function fill(p) {
+    if (!p.panel) return;
+    const top = p.panel.scrollTop;
+    p.panel.replaceChildren(...[p.cur.panel(p.cur.box)].flat(9).filter((x) => x !== null && x !== undefined && x !== false));
+    // ボタンのすぐ下（狭ければ上）に、画面からはみ出さないように置く
+    const r = p.el.getBoundingClientRect(), below = window.innerHeight - r.bottom - 10, above = r.top - 10, up = below < 340 && above > below, w = p.panel.offsetWidth;
+    Object.assign(p.panel.style, { top: up ? 'auto' : '100%', bottom: up ? '100%' : 'auto', maxHeight: `${Math.min(620, up ? above : below)}px`, left: `${Math.max(8, Math.min(window.innerWidth - 8 - w, r.left)) - r.left - p.el.clientLeft}px` });
+    p.panel.scrollTop = top;
+  }
+  function fold(p) {
+    if (dragging || held()) return;
+    folded = true;
+    clearTimeout(closing);
+    // パネルを出しているときは、少し外れただけで閉じないように、待ってから折りたたむ
+    closing = setTimeout(() => {
+      if (dragging || held() || p.el.matches(':hover')) return;
+      shut(p);
+      folded = false;
+      if (!(last && near(last))) { hide(); arm(); }
+    }, p.panel ? CLOSE : 0);
+  }
+  function hide() {
+    clearTimeout(waiting);
+    clearTimeout(closing);
+    clearTimeout(switching);
+    folded = dragging = false;
+    if (document.activeElement?.closest('.zp')) document.activeElement.blur(); // 書いていた値を確定させる
+    for (const p of shown()) { shut(p); p.el.hidden = true; }
+  }
+  const near = ({ x, y }) => shown().some((p) => { const r = p.el.getBoundingClientRect(); return Math.hypot(Math.max(r.left - x, x - r.right, 0), Math.max(r.top - y, y - r.bottom, 0)) <= AWAY; });
+  function arm() {
+    clearTimeout(waiting);
+    if (ready && last) waiting = setTimeout(() => { if (last && !shown().length) show(last.x, last.y); }, WAIT);
+  }
+
+  // 置き場所は、アイコンの大きさだけで決める。その角に入らない・重なるなら、同じ側の真横・反対の上下、反対側、の順に探す
+  function show(X, Y) {
+    const a = area();
+    if (!a?.contains(target) || target.closest('cite') || document.querySelector('dialog[open]')) return;
+    const fr = a.getBoundingClientRect(), taken = avoid().filter(Boolean).map((e) => e.getBoundingClientRect()).filter((r) => r.width);
+    taken.push({ left: X - 4, right: X + 4, top: Y - 4, bottom: Y + 4 });
+    const hit = (b) => taken.some((r) => b.left < r.right && r.left < b.right && b.top < r.bottom && r.top < b.bottom);
+    for (const p of pops) {
+      const tops = [Y - GAP - SIZE, Y - SIZE / 2, Y + GAP], { side } = p.d;
+      if (p.d.below) tops.reverse();
+      const spots = [0, 1, 2, 3].flatMap((n) => [[side, n], [-side, n]]).flatMap(([sd, n]) => {
+        const left = Math.max(fr.left, Math.min(fr.right - SIZE, sd < 0 ? X - GAP - SIZE : X + GAP)) + sd * n * (SIZE + 4);
+        return tops.map((top) => ({ sd, left, right: left + SIZE, top, bottom: top + SIZE }));
+      });
+      const s = spots.find((b) => b.left >= fr.left && b.right <= fr.right && b.top >= fr.top && b.bottom <= fr.bottom && !hit(b));
+      if (!s) continue;
+      taken.push(s);
+      p.el.hidden = false;
+      p.el.classList.add('open');
+      const w = p.el.offsetWidth;
+      p.el.classList.remove('open');
+      const toLeft = s.sd < 0 ? s.right - w >= 4 : s.left + w > window.innerWidth - 4;
+      p.el.classList.toggle('left', toLeft);
+      Object.assign(p.el.style, { top: `${s.top}px`, left: toLeft ? 'auto' : `${s.left}px`, right: toLeft ? `${document.documentElement.clientWidth - s.right}px` : 'auto' });
+    }
+  }
+
+  const inside = (e) => e.target.closest?.('.zp');
+  on(document, 'mousemove', (e) => {
+    const x = e.clientX, y = e.clientY;
+    if (dragging || held()) return;
+    if (inside(e)) { last = { x, y }; return; }
+    target = e.target;
+    if (e.buttons) { last = null; hide(); return; }
+    if (shown().length) {
+      if (folded || near({ x, y })) { last = { x, y }; return; }
+      hide();
+    }
+    if (last && Math.hypot(x - last.x, y - last.y) <= STILL) return;
+    last = { x, y };
+    ready = true;
+    arm();
+  }, { capture: true });
+  on(document, 'mousedown', (e) => { if (!inside(e)) { hide(); last = null; } }, { capture: true });
+  // ボタンを離した・ホイールを回し終えたあとは、カーソルを動かさなくても、また待つ
+  const again = (e) => {
+    if (dragging) { dragging = false; const p = shown().find((q) => q.el.classList.contains('open')); if (p && !inside(e)) fold(p); return; }
+    if (inside(e)) return;
+    hide();
+    if (e.buttons) return;
+    last = { x: e.clientX, y: e.clientY };
+    target = e.target.nodeType === 1 ? e.target : null;
+    ready = true;
+    arm();
+  };
+  on(document, 'mouseup', again, { capture: true });
+  on(document, 'wheel', again, { capture: true, passive: true });
+  on(document, 'keydown', (e) => { if (inside(e) && e.key !== 'Escape') return; hide(); ready = false; }, { capture: true });
+  on(document.documentElement, 'mouseleave', () => { clearTimeout(waiting); last = null; if (shown().length && !held()) { clearTimeout(closing); closing = setTimeout(hide, CLOSE); } });
+  on(window, 'resize', hide);
+
+  return {
+    hide,
+    redraw: (name) => items.get(name).box.redraw(),
+    mark: (name, dot) => { items.get(name).p.el.querySelector('.dot').hidden = !dot; },
+    toggle: (name, v) => items.get(name).btn.classList.toggle('on', v),
+    showPanel: (name) => { const it = items.get(name); it.p.el.hidden = false; showPanel(it.p, it); return it.p.panel; },
+    at: () => last,
+    destroy: () => { hide(); off.abort(); pops.forEach((p) => p.el.remove()); },
+  };
+}

@@ -41,7 +41,7 @@ export function show(panel, file, close) {
   const url = mime && URL.createObjectURL(new Blob([file], { type: mime }));
   panel.replaceChildren(
     h('div.panel-head', {}, h('b', {}, file.name), h('button', { onclick: () => { if (url) URL.revokeObjectURL(url); close(); } }, '閉じる')),
-    !url ? h('p.note', {}, 'この形式は、アプリの中では表示できません。元のアプリで開いてください。')
+    !url ? h('p.note', {}, 'アプリ内表示に未対応の形式。対応するアプリで開いてください。')
       : mime === 'application/pdf' ? h('iframe', { src: url, title: file.name }) : h('div.pic', {}, h('img', { src: url, alt: file.name })),
   );
 }

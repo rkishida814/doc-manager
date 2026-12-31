@@ -14,7 +14,7 @@ export function citeText(nums) { // [1,2,3,5] → [1–3,5]
 export const yearOf = (x) => x?.issued?.['date-parts']?.[0]?.[0] || '';
 const authorOf = (a) => (a.family ? [a.given && a.given.split(/[\s.]+/).filter(Boolean).map((g) => `${g[0]}.`).join(' '), a.family].filter(Boolean).join(' ') : a.literal || '');
 export function refText(x) {
-  if (!x) return '（文献一覧に無い文献）';
+  if (!x) return '（文献情報なし）';
   const au = (x.author || []).map(authorOf).filter(Boolean).join(', ');
   const j = [x['container-title-short'] || x['container-title'], x.volume].filter(Boolean).join(' ');
   return `${[au, x.title, [j, yearOf(x) && `(${yearOf(x)})`, x.page].filter(Boolean).join(' ')].filter(Boolean).join(', ')}.${x.DOI ? ` https://doi.org/${x.DOI}` : ''}`;
@@ -23,9 +23,9 @@ export function refText(x) {
 const strip = (s) => String(s || '').replace(/<[^>]*>/g, '').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
 export async function byDOI(input) {
   const doi = input.trim().replace(/^https?:\/\/(dx\.)?doi\.org\//i, '').replace(/^doi:\s*/i, '');
-  if (!/^10\.\d+\/\S+$/.test(doi)) throw new Error('DOI の形ではありません');
+  if (!/^10\.\d+\/\S+$/.test(doi)) throw new Error('DOI の形式が不正');
   const r = await fetch(`https://api.crossref.org/works/${encodeURIComponent(doi)}`);
-  if (!r.ok) throw new Error('この DOI は Crossref で見つかりませんでした');
+  if (!r.ok) throw new Error('該当する DOI が Crossref に存在しない');
   const m = (await r.json()).message;
   const d = {
     type: 'article-journal', title: strip(m.title?.[0]), author: (m.author || []).map((a) => (a.family ? { family: a.family, given: a.given || '', 'parse-names': false, 'dropping-particle': '', 'non-dropping-particle': '' } : { literal: a.name || '' })),
@@ -60,7 +60,7 @@ export function parseRIS(text) {
   return out;
 }
 const norm = (t) => (t || '').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
-// 一覧に足す。同じ文献（DOI か題名が同じ）があれば、それを使う。戻り値は 渡した id → 一覧での id
+// 一覧に追加する。同じ文献（DOI か題名が同じ）があれば、それを使う。戻り値は 渡した id → 一覧での id
 export function addItems(library, items) {
   const map = new Map();
   for (const x of items) {

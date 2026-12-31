@@ -2,7 +2,7 @@
 // AI（や人）がターミナルから原稿の一部だけを読み書きするための道具。プロジェクトのリポジトリを clone したフォルダで使う
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
-import { splitBlocks, joinBlocks, plainOf, newId, toLines, parseJSON, LEVELS, LEVEL_NAMES, escapeHTML } from '../src/core/blocks.js';
+import { splitBlocks, joinBlocks, plainOf, newId, toLines, parseJSON, levelsOf, levelOfBlock, tagOfLevel, depthOf, escapeHTML } from '../src/core/blocks.js';
 import { unitsOf } from '../src/core/text.js';
 import { addDays, dayKey } from '../src/core/points.js';
 
@@ -10,9 +10,9 @@ const USAGE = `使い方（プロジェクトのフォルダで実行）
   doc outline                             文書と見出しの一覧
   doc read <id>                           見出しの id ならその節、段落の id ならその段落
   doc find <語>                           語を含む段落
-  doc set <id>            < 標準入力      段落の中身を置き換える
-  doc insert <id>         < 標準入力      その後ろに足す（1 行 = 1 段落）
-  doc rm <id>                             段落を消す
+  doc set <id>            < 標準入力      段落の中身を置き換え
+  doc insert <id>         < 標準入力      その後ろに追加（1 行 = 1 段落）
+  doc rm <id>                             段落を削除
   doc comments [all]                      未解決の（all ならすべての）コメント
   doc comment <id> "<対象の語句>" "<コメント>"
   doc reply <コメントの id> "<返信>"
@@ -27,6 +27,8 @@ const docs = meta.docs.map((d) => {
   const file = `docs/${d.id}.html`;
   return { ...d, file, blocks: splitBlocks(existsSync(file) ? readFileSync(file, 'utf8') : '') };
 });
+const levels = levelsOf(meta, docs.map((d) => d.blocks.map((b) => b.val).join('\n')));
+const depth = (b) => { const lv = levelOfBlock(b); return lv === null ? null : depthOf(levels, lv); };
 const locate = (id) => {
   if (!id) fail(USAGE);
   for (const d of docs) { const i = d.blocks.findIndex((b) => b.id === id); if (i >= 0) return { d, i, b: d.blocks[i] }; }
@@ -58,20 +60,21 @@ const saveComments = (d, list) => { mkdirSync('comments', { recursive: true }); 
 
 const run = {
   outline() {
+    console.log(`レイアウトレベル：${levels.map((l) => `${l.name} = <${tagOfLevel(l.id)}${tagOfLevel(l.id) === 'h5' ? ` data-lv="${l.id}"` : ''}>`).join('、')}`);
     for (const d of docs) {
       console.log(`■ ${d.title}（${d.file}、${d.blocks.length} ブロック、量 ${unitsOf(d.blocks.map((b) => plainOf(b.val)).join('\n'))}）`);
       d.blocks.forEach((b, i) => {
-        if (!(b.tag in LEVELS)) return;
+        if (depth(b) === null) return;
         let n = 0;
-        for (let k = i + 1; k < d.blocks.length && !(d.blocks[k].tag in LEVELS); k++) n += unitsOf(plainOf(d.blocks[k].val));
-        console.log(`${'  '.repeat(LEVELS[b.tag] + 1)}[${b.id}] ${plainOf(b.val) || '（空）'}　${LEVEL_NAMES[LEVELS[b.tag]]}、量 ${n}`);
+        for (let k = i + 1; k < d.blocks.length && depth(d.blocks[k]) === null; k++) n += unitsOf(plainOf(d.blocks[k].val));
+        console.log(`${'  '.repeat(depth(b) + 1)}[${b.id}] ${plainOf(b.val) || '（空）'}　${levels[depth(b)]?.name || '見出し'}、量 ${n}`);
       });
     }
   },
   read() {
     const { d, i, b } = locate(args[0]);
     let end = i + 1;
-    if (b.tag in LEVELS) while (end < d.blocks.length && !(d.blocks[end].tag in LEVELS && LEVELS[d.blocks[end].tag] <= LEVELS[b.tag])) end++;
+    if (depth(b) !== null) while (end < d.blocks.length && !(depth(d.blocks[end]) !== null && depth(d.blocks[end]) <= depth(b))) end++;
     console.log(d.blocks.slice(i, end).map((x) => x.val).join('\n'));
   },
   find() {
@@ -81,27 +84,28 @@ const run = {
   },
   set() {
     const { d, i, b } = locate(args[0]);
-    if (b.tag === 'table' || b.tag === 'div') fail('表と文献リストは、アプリの画面で直してください');
+    if (b.tag === 'table' || b.tag === 'div') fail('表と文献リストは、アプリの画面で編集してください');
     let html = stdin().replace(/\n/g, ' ');
-    const m = html.match(/^<(p|h[1-4])\b[^>]*>(.*)<\/\1>$/);
+    const m = html.match(/^<(p|h[1-5])\b[^>]*>(.*)<\/\1>$/);
     if (m) [, , html] = m;
     check(html);
     const lost = marksIn(b.val).filter((x) => !marksIn(html).includes(x));
     d.blocks[i].val = b.val.replace(/^(<[^>]+>).*(<\/\w+>)$/, (_, a, z) => a + html + z);
     write(d);
-    console.log(`直しました：[${b.id}]${lost.length ? `\n注意：次の印が無くなりました（refs = 引用、c = コメント、l = 対応付け）：${lost.join('、')}` : ''}`);
+    console.log(`変更：[${b.id}]${lost.length ? `\n注意：次の印が無くなりました（refs = 引用、c = コメント、l = 紐付け）：${lost.join('、')}` : ''}`);
   },
   insert() {
     const { d, i } = locate(args[0]);
     const add = stdin().split('\n').filter(Boolean).map((line) => {
-      const m = line.match(/^<(p|h[1-4])\b[^>]*>(.*)<\/\1>$/), tag = m ? m[1] : 'p', id = newId();
-      return { id, tag, val: `<${tag} id="${id}">${check(m ? m[2] : line)}</${tag}>` };
+      const m = line.match(/^<(p|h[1-5])\b([^>]*)>(.*)<\/\1>$/), tag = m ? m[1] : 'p', id = newId(), lv = tag === 'h5' ? m[2].match(/\sdata-lv="([\w-]+)"/)?.[1] : null;
+      if (tag === 'h5' && !levels.some((l) => l.id === lv)) fail('<h5> には、doc outline に出る data-lv が必要です');
+      return { id, tag, val: `<${tag} id="${id}"${lv ? ` data-lv="${lv}"` : ''}>${check(m ? m[3] : line)}</${tag}>` };
     });
     d.blocks.splice(i + 1, 0, ...add);
     write(d);
-    console.log(`足しました：${add.map((b) => `[${b.id}]`).join(' ')}`);
+    console.log(`追加：${add.map((b) => `[${b.id}]`).join(' ')}`);
   },
-  rm() { const { d, i } = locate(args[0]); d.blocks.splice(i, 1); write(d); console.log('消しました'); },
+  rm() { const { d, i } = locate(args[0]); d.blocks.splice(i, 1); write(d); console.log('削除'); },
   comments() {
     for (const d of docs) for (const c of comments(d)) {
       if (c.resolved && args[0] !== 'all') continue;
@@ -121,7 +125,7 @@ const run = {
     d.blocks[i].val = val;
     write(d);
     saveComments(d, [...comments(d), { id: cid, author: 'AI', at: new Date().toISOString(), text, replies: [] }]);
-    console.log(`コメントしました：(${cid})`);
+    console.log(`コメント追加：(${cid})`);
   },
   reply() {
     const [cid, text] = args;
@@ -131,7 +135,7 @@ const run = {
       if (!c) continue;
       (c.replies ||= []).push({ id: newId('c'), author: 'AI', at: new Date().toISOString(), text });
       saveComments(d, list);
-      console.log('返信しました');
+      console.log('返信追加');
       return;
     }
     fail('そのコメントは見つかりません');
@@ -139,7 +143,7 @@ const run = {
   save() {
     const git = (...a) => execFileSync('git', a, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] });
     const ours = ['project.json', 'library.json', 'docs', 'comments', 'points'].filter((p) => existsSync(p));
-    if (!git('status', '--porcelain', '--', ...ours).trim()) { console.log('変更はありません'); return; }
+    if (!git('status', '--porcelain', '--', ...ours).trim()) { console.log('変更なし'); return; }
     const me = whoami(), file = `points/${me}.json`;
     mkdirSync('points', { recursive: true });
     const days = parseJSON(existsSync(file) ? readFileSync(file, 'utf8') : '', {});
@@ -147,7 +151,7 @@ const run = {
     git('add', '--', ...new Set([...ours, 'points']));
     git('commit', '-m', args.join(' ') || 'コメントはありません');
     try { git('pull', '--rebase'); git('push'); } catch { fail('commit はしましたが、push できませんでした。git status で状態を確かめてください'); }
-    console.log('保存しました');
+    console.log('保存完了');
   },
 };
 if (!Object.hasOwn(run, cmd)) fail(USAGE);

@@ -34,7 +34,7 @@ export function mergeFiles(base, mine, theirs) {
       const [B, M, T] = [b, m, t].map((s) => parseJSON(s, {}));
       const x = { ...T };
       for (const k of Object.keys(M)) if (JSON.stringify(M[k]) !== JSON.stringify(B[k])) x[k] = M[k];
-      for (const k of ['docs', 'cats', 'refs']) x[k] = byId(B[k] || [], M[k] || [], T[k] || []);
+      for (const k of ['docs', 'cats', 'refs', 'levels']) if (B[k] || M[k] || T[k]) x[k] = byId(B[k] || [], M[k] || B[k] || [], T[k] || B[k] || []);
       out.set(path, JSON.stringify(x, null, 1) + '\n');
     } else if (path === 'library.json') out.set(path, toLines(byId(parseJSON(b, []), parseJSON(m, []), parseJSON(t, []))));
     else out.set(path, m);
@@ -43,7 +43,7 @@ export function mergeFiles(base, mine, theirs) {
     const p = `comments/${docId}.json`;
     out.set(p, toLines([...parseJSON(out.get(p), []), {
       id: cid, author: 'doc-manager', at: new Date().toISOString(), replies: [],
-      text: 'この段落は、同じ間に別の人も直していました。すぐ上が自分の版、ここが相手の版です。片方を残し、もう片方を消してください。',
+      text: '同じ段落の同時編集。直前の段落が自分の版、この段落が相手の版。不要な方を削除してください。',
     }]));
   }
   return { files: out, conflicts: notes.length };

@@ -68,7 +68,7 @@ const ALLOW = [
 async function readBody(req) {
   const parts = [];
   let n = 0;
-  for await (const c of req) { n += c.length; if (n > 20e6) throw new Error('大きすぎます'); parts.push(c); }
+  for await (const c of req) { n += c.length; if (n > 20e6) throw new Error('サイズ超過'); parts.push(c); }
   return Buffer.concat(parts);
 }
 
@@ -88,7 +88,7 @@ export async function handle(req, res) {
     try {
       const { stdout } = await promisify(execFile)('gh', ['auth', 'token'], { timeout: 10000 });
       return json(res, 200, { url: '/' }, { 'Set-Cookie': cookie('dm', seal(stdout.trim()), 86400 * 30) });
-    } catch { return json(res, 500, { message: 'gh コマンドのログインが見つかりません。ターミナルで gh auth login を一度だけ実行してください' }); }
+    } catch { return json(res, 500, { message: 'gh コマンドが未ログイン。ターミナルで gh auth login を実行してください' }); }
   }
   if (p === '/auth/callback' && OAUTH) {
     if (!ck.dm_state || ck.dm_state !== u.searchParams.get('state')) return redirect(res, '/?error=1');
@@ -110,10 +110,10 @@ export async function handle(req, res) {
     return json(res, 200, { login: x.login, name: x.name || x.login, avatar: x.avatar_url });
   }
   if (p.startsWith('/gh/')) {
-    if (!token) return json(res, 401, { message: 'ログインが切れました' });
+    if (!token) return json(res, 401, { message: 'ログインの有効期限切れ' });
     if (req.headers['x-doc-manager'] !== '1') return json(res, 403, {});
     const target = p.slice(3);
-    if (target.includes('..') || target.includes('%') || !ALLOW.some(([m, re]) => m === req.method && re.test(target))) return json(res, 403, { message: '許可していない操作です' });
+    if (target.includes('..') || target.includes('%') || !ALLOW.some(([m, re]) => m === req.method && re.test(target))) return json(res, 403, { message: '許可されていない操作' });
     const init = { method: req.method, headers: {} };
     if (req.headers['x-raw']) init.headers.Accept = 'application/vnd.github.raw+json';
     if (req.method !== 'GET') { init.body = await readBody(req); init.headers['Content-Type'] = 'application/json'; }
@@ -128,5 +128,5 @@ export async function handle(req, res) {
   try { return send(res, 200, await readFile(file), { 'Content-Type': `${TYPES[path.extname(file)] || 'application/octet-stream'}; charset=utf-8`, 'Cache-Control': 'no-cache' }); } catch { return send(res, 404, 'not found'); }
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) http.createServer((req, res) => handle(req, res).catch((e) => { console.error(e.message); if (!res.headersSent) json(res, 502, { message: '通信に失敗しました' }); else res.end(); }))
+if (process.argv[1] === fileURLToPath(import.meta.url)) http.createServer((req, res) => handle(req, res).catch((e) => { console.error(e.message); if (!res.headersSent) json(res, 502, { message: '通信エラー' }); else res.end(); }))
   .listen(PORT, OAUTH ? '0.0.0.0' : '127.0.0.1', () => console.log(`${BASE}  （${OAUTH ? 'GitHub ログイン' : 'この Mac だけで使う形。gh のログインを使います'}）`));

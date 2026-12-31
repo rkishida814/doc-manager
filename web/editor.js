@@ -1,8 +1,9 @@
 // 編集の本体（ProseMirror）。原稿 1 つにつき 1 つ作る
-import { EditorState, EditorView, Plugin, history, undo, redo, keymap, baseKeymap, toggleMark, setBlockType, chainCommands } from './vendor/pm.js';
-import { schema, parseDoc } from './schema.js';
+import { EditorState, EditorView, Plugin, Decoration, DecorationSet, history, undo, redo, keymap, baseKeymap, toggleMark, chainCommands, newlineInCode, createParagraphNear, liftEmptyBlock, splitBlockAs } from './vendor/pm.js';
+import { schema, parseDoc, fontCSS } from './schema.js';
+import { formatPlugin } from './format.js';
 import { diffPlugin } from './diff.js';
-import { newId } from '../src/core/blocks.js';
+import { newId, depthOf } from '../src/core/blocks.js';
 import { citeText, refText } from './cite.js';
 
 // 段落を割ったり貼り付けたりしてできた、id の無い・重なったブロックに新しい id を付ける
@@ -19,8 +20,15 @@ const idPlugin = new Plugin({
     });
     if (!fix.length) return null;
     const tr = state.tr;
-    for (const [pos, n] of fix) tr.setNodeMarkup(pos, null, { ...n.attrs, id: newId() });
+    for (const [pos, n] of fix) tr.setNodeMarkup(pos, null, { ...n.attrs, id: newId(), ...(n.attrs.id && n.attrs.scope ? { scope: null } : {}) }); // 見出しを割ったとき、範囲の書式は 1 つにだけ残す
     return tr;
+  },
+});
+
+// カーソルのある段落は、描画の省略（style.css の content-visibility）から外す。省略したままだと、改行の直後に打った文字の前へカーソルが戻る
+const herePlugin = new Plugin({
+  props: {
+    decorations: ({ doc, selection: { $from } }) => ($from.depth ? DecorationSet.create(doc, [Decoration.node($from.before(1), $from.after(1), { class: 'here' })]) : null),
   },
 });
 
@@ -36,13 +44,21 @@ export function citeOrder(doc) { // 文献の番号は、本文に出てくる�
   return m;
 }
 
-export const setLevel = (level) => (level === null ? setBlockType(schema.nodes.paragraph) : (state, dispatch) => {
-  const cur = state.selection.$from.parent.attrs;
-  return setBlockType(schema.nodes.heading, { level, id: cur.id, align: cur.align })(state, dispatch);
-});
+// 選択範囲の段落を、レイアウトレベル lv の見出しにする（null なら本文）。表の中は変えない
+export const setLevel = (lv) => (state, dispatch) => {
+  const { tr } = state, { from, to } = state.selection;
+  state.doc.nodesBetween(from, to, (n, pos) => {
+    if (n.isTextblock) { const { id, align, fmt, scope = null } = n.attrs; tr.setNodeMarkup(pos, schema.nodes[lv === null ? 'paragraph' : 'heading'], lv === null ? { id, align, fmt } : { id, align, fmt, scope, lv }); }
+    return false;
+  });
+  dispatch?.(tr);
+  return true;
+};
+// 段落の終わりで改行したとき、次の段落に書式を引き継ぐ
+const enter = chainCommands(newlineInCode, createParagraphNear, liftEmptyBlock, splitBlockAs((n, atEnd) => (atEnd && n.type.name === 'paragraph' ? { type: n.type, attrs: { ...n.attrs, id: null } } : null)));
 
 export class Editor {
-  // host: { library(): Map, onChange(editor), onSelect(editor), editable(): bool, keys }
+  // host: { library(): Map, format(): { style, levels }, onChange(editor), onSelect(editor), editable(): bool, keys }
   constructor(mount, text, host) {
     this.host = host;
     this.cites = new Set();
@@ -53,11 +69,12 @@ export class Editor {
       'Mod-z': undo, 'Mod-Shift-z': redo, 'Mod-y': redo, 'Mod-b': toggleMark(M.b), 'Mod-i': toggleMark(M.i), 'Mod-u': toggleMark(M.u),
       'Mod-,': toggleMark(M.sub), 'Mod-.': toggleMark(M.sup),
       'Shift-Enter': (s, d) => { d?.(s.tr.replaceSelectionWith(schema.nodes.br.create()).scrollIntoView()); return true; },
-      'Mod-Alt-0': setLevel(null), 'Mod-Alt-1': setLevel(1), 'Mod-Alt-2': setLevel(2), 'Mod-Alt-3': setLevel(3), 'Mod-Alt-4': setLevel(0),
+      Enter: enter, 'Mod-Alt-0': setLevel(null),
+      ...Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 8, 9].map((k) => [`Mod-Alt-${k}`, (s, d) => { const l = host.format().levels[k - 1]; return l ? setLevel(l.id)(s, d) : false; }])),
       ...host.keys,
     };
     this.view = new EditorView(mount, {
-      state: EditorState.create({ doc: parseDoc(text), plugins: [history(), keymap(keys), keymap(baseKeymap), idPlugin, diffPlugin()] }),
+      state: EditorState.create({ doc: parseDoc(text), plugins: [history(), keymap(keys), keymap(baseKeymap), idPlugin, herePlugin, formatPlugin(() => host.format(), fontCSS), diffPlugin()] }),
       editable: () => host.editable(),
       attributes: { spellcheck: 'false' },
       nodeViews: { cite: (n) => this.citeView(n), bibliography: () => this.bibView() },
@@ -83,7 +100,6 @@ export class Editor {
     const ids = v.node.attrs.refs.split(',');
     const t = citeText(ids.map((r) => this.order.get(r) || 0));
     if (v.dom.textContent !== t) v.dom.textContent = t;
-    v.dom.title = ids.map((r) => this.host.library().get(r)?.title || '文献一覧に無い文献').join('\n');
   }
   bibView() {
     const dom = document.createElement('div');
@@ -96,7 +112,7 @@ export class Editor {
   drawBib(v) {
     const lib = this.host.library();
     v.dom.replaceChildren(...[...this.order].map(([id, n]) => { const p = document.createElement('p'); p.textContent = `[${n}] ${refText(lib.get(id))}`; return p; }));
-    if (!this.order.size) v.dom.textContent = '（文献リスト：引用を入れると、ここに並びます）';
+    if (!this.order.size) v.dom.textContent = '（文献リスト：引用なし）';
   }
   renumber(force) {
     const o = citeOrder(this.doc);
@@ -119,11 +135,11 @@ export class Editor {
     this.view.dispatch((tr.doc.eq(next) ? tr : this.view.state.tr.replaceWith(0, cur.content.size, next.content)).setMeta('addToHistory', undoable));
   }
   headings() {
-    const out = [];
-    this.doc.forEach((n, pos) => { if (n.type.name === 'heading') out.push({ pos, id: n.attrs.id, level: n.attrs.level, text: n.textContent || '（空の見出し）' }); });
+    const out = [], { levels } = this.host.format();
+    this.doc.forEach((n, pos) => { if (n.type.name === 'heading') out.push({ pos, id: n.attrs.id, lv: n.attrs.lv, depth: depthOf(levels, n.attrs.lv), text: n.textContent || '（空の見出し）' }); });
     return out;
   }
-  // 印（コメント・対応付け）の付いた範囲
+  // 印（コメント・紐付け）の付いた範囲
   marksOf(name) {
     const out = new Map();
     this.doc.descendants((n, pos) => {

@@ -2,8 +2,18 @@
 // Git の差分・同時編集の統合・AI の部分読み書きが、すべてこの「1 行 = 1 ブロック」に乗る
 import { tokenize, insertedUnits } from './text.js';
 
-export const LEVELS = { h1: 0, h2: 1, h3: 2, h4: 3 };
-export const LEVEL_NAMES = ['題名', 'セクション', 'サブセクション', '小サブセクション'];
+// レイアウトレベル。段数・名前・書式はプロジェクトごとに自由（project.json の levels。並びの順が深さ）。これは、まだ決めていないときの初期値
+export const DEFAULT_LEVELS = [
+  { id: 't', name: 'タイトル', style: { b: 1, size: 14, after: 1 } }, { id: 'l1', name: 'セクション', style: { b: 1 } }, { id: 'l2', name: 'サブセクション', style: { b: 1, i: 1 } },
+];
+// 本文ファイルでの見出しの書き方。初期値の id は h1〜h4、自分で追加したレベルは <h5 data-lv="id">
+const TAG_LV = { h1: 't', h2: 'l1', h3: 'l2', h4: 'l3' };
+export const tagOfLevel = (lv) => Object.keys(TAG_LV).find((k) => TAG_LV[k] === lv) || 'h5';
+export const levelOfTag = (tag, dataLv) => (tag === 'h5' ? dataLv || 'l3' : TAG_LV[tag] || null);
+export const levelOfBlock = (b) => levelOfTag(b.tag, b.val.match(/^<h5[^>]*\sdata-lv="([\w-]+)"/)?.[1]);
+export const depthOf = (levels, lv) => { const i = levels.findIndex((l) => l.id === lv); return i < 0 ? levels.length : i; };
+// texts は、レベルを決める前の版で書かれた 4 段目の見出しが残っているかを調べるために使う
+export const levelsOf = (meta, texts) => meta.levels || (texts.some((t) => /^<h4[ >]/m.test(t)) ? [...DEFAULT_LEVELS, { id: 'l3', name: '見出し 3', style: { b: 0, i: 1 } }] : DEFAULT_LEVELS);
 
 export const newId = (p = 'b') => p + Array.from(crypto.getRandomValues(new Uint8Array(6)), (x) => (x % 36).toString(36)).join('');
 

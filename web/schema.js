@@ -1,6 +1,7 @@
 // 文書の構造と、「1 行 = 1 ブロック」の HTML との行き来
 import { Schema, DOMParser as PMParser, DOMSerializer } from './vendor/pm.js';
-import { newId } from '../src/core/blocks.js';
+import { newId, levelOfTag, tagOfLevel } from '../src/core/blocks.js';
+import { parseFmt, strFmt, cssVars } from './format.js';
 
 export const LATIN = ['Times New Roman', 'Arial', 'Helvetica', 'Calibri', 'Cambria'];
 export const JAPANESE = ['MS Mincho', 'MS Gothic', 'Yu Mincho', 'Yu Gothic'];
@@ -11,8 +12,13 @@ const CSS_FONT = {
 export const fontCSS = (...names) => names.map((n) => CSS_FONT[n] || `"${n.replace(/[^\w -]/g, '')}"`).join(',');
 
 const ALIGN = ['left', 'center', 'right', 'justify'];
-const blk = (dom) => ({ id: dom.getAttribute('id') || null, align: ALIGN.includes(dom.getAttribute('data-align')) ? dom.getAttribute('data-align') : null });
-const out = (n, extra) => ({ ...(n.attrs.id ? { id: n.attrs.id } : {}), ...(n.attrs.align ? { 'data-align': n.attrs.align } : {}), ...extra });
+const blk = (dom) => ({ id: dom.getAttribute('id') || null });
+// 段落と見出しの属性。fmt はその段落だけの書式、scope は見出し以下の範囲の書式
+const txt = (dom) => ({ ...blk(dom), align: ALIGN.includes(dom.getAttribute('data-align')) ? dom.getAttribute('data-align') : null, fmt: strFmt(parseFmt(dom.getAttribute('data-fmt'))) });
+const out = ({ attrs: a }, extra) => ({
+  ...(a.id ? { id: a.id } : {}), ...(a.align ? { 'data-align': a.align } : {}), ...(a.fmt ? { 'data-fmt': a.fmt, style: cssVars(parseFmt(a.fmt)) } : {}), ...(a.scope ? { 'data-scope': a.scope } : {}), ...extra,
+});
+const TEXT = { id: { default: null }, align: { default: null }, fmt: { default: null } };
 const num = (dom, k) => Math.max(1, Math.min(50, parseInt(dom.getAttribute(k), 10) || 1));
 const idMark = (key) => ({
   attrs: { id: {} }, excludes: '', inclusive: false,
@@ -23,11 +29,11 @@ const idMark = (key) => ({
 export const schema = new Schema({
   nodes: {
     doc: { content: 'block+' },
-    paragraph: { group: 'block', content: 'inline*', attrs: { id: { default: null }, align: { default: null } }, parseDOM: [{ tag: 'p', getAttrs: blk }], toDOM: (n) => ['p', out(n), 0] },
+    paragraph: { group: 'block', content: 'inline*', attrs: TEXT, parseDOM: [{ tag: 'p', getAttrs: txt }], toDOM: (n) => ['p', out(n), 0] },
     heading: {
-      group: 'block', content: 'inline*', defining: true, attrs: { id: { default: null }, level: { default: 1 }, align: { default: null } },
-      parseDOM: [0, 1, 2, 3].map((level) => ({ tag: `h${level + 1}`, getAttrs: (d) => ({ ...blk(d), level }) })),
-      toDOM: (n) => [`h${n.attrs.level + 1}`, out(n), 0],
+      group: 'block', content: 'inline*', defining: true, attrs: { ...TEXT, lv: { default: 'l1' }, scope: { default: null } },
+      parseDOM: [1, 2, 3, 4, 5].map((k) => ({ tag: `h${k}`, getAttrs: (d) => ({ ...txt(d), lv: levelOfTag(`h${k}`, /^[\w-]+$/.test(d.getAttribute('data-lv') || '') ? d.getAttribute('data-lv') : null), scope: strFmt(parseFmt(d.getAttribute('data-scope'))) }) })),
+      toDOM: (n) => { const t = tagOfLevel(n.attrs.lv); return [t, out(n, t === 'h5' ? { 'data-lv': n.attrs.lv } : {}), 0]; },
     },
     table: { group: 'block', content: 'row+', isolating: true, attrs: { id: { default: null } }, parseDOM: [{ tag: 'table', getAttrs: blk }], toDOM: (n) => ['table', out(n), ['tbody', 0]] },
     bibliography: { group: 'block', atom: true, attrs: { id: { default: null } }, parseDOM: [{ tag: 'div[data-bib]', getAttrs: blk }], toDOM: (n) => ['div', out(n, { 'data-bib': '1' })] },

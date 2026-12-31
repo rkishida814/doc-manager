@@ -40,6 +40,25 @@ test('Word に書き出して読み戻す', async () => {
   assert.equal(r.comments[0].text, 'なぜ？\n二行目'); assert.equal(r.comments[0].resolved, true); assert.equal(r.comments[0].replies[0].text, '回答');
   assert.deepEqual(r.notes, []); assert.equal(r.style.size, 12);
 });
+test('段落設定とレイアウトレベルが、Word との往復で残る', async () => {
+  const src = `<h2 id="h" data-scope="line:1.5">A</h2>
+<p id="a">${'long body text '.repeat(9)}</p>
+<h5 id="x" data-lv="v9" data-align="center">B</h5>
+<p id="b" data-align="right" data-fmt="left:2;first:-2;before:1">short</p>
+<table id="t"><tbody><tr><td><p data-fmt="line:2">cell</p></td></tr></tbody></table>
+`;
+  const levels = [{ id: 'l1', name: '章', style: { b: 1, size: 13 } }, { id: 'v9', name: '節 & 項', style: { b: 0, i: 1, before: 1 } }];
+  const files = docxParts(parseDoc(src), { style: { size: 11, first: 1, after: 0 }, levels, library: lib() }), zip = new JSZip();
+  for (const [p, x] of Object.entries(files)) zip.file(p, x);
+  const buf = await zip.generateAsync({ type: 'nodebuffer' }), r = await fromDocx(buf, new Map());
+  assert.deepEqual(r.levels.slice(1).map((l) => l.name), ['章', '節 & 項']);
+  assert.deepEqual([r.style.size, r.style.first, r.style.after, r.style.line, r.style.align], [11, 1, 0, 1.5, 'justify']);
+  assert.match(r.text, /data-align="right" data-fmt="left:2;first:-2;before:1">short/);
+  assert.match(r.text, /<td><p data-fmt="line:2">cell/);
+  assert.equal(r.levels[1].style.size, 13); assert.equal(r.levels[2].style.i, 1);
+  const again = await fromDocx(buf, new Map(), levels);
+  assert.match(again.text, /<h5 id="[^"]+" data-align="center" data-lv="v9">B/);
+});
 test('差分の印の位置', () => {
   const base = parseDoc(T), next = parseDoc(T.replace('was made', 'was not made').replace(' 試料を', ' ').replace('<p>C</p>', '<p>CC</p>').replace(/<p id="e".*\n/, '<p id="n">new</p>\n'));
   const { set, changes } = computeDiff(next, base);

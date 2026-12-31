@@ -65,7 +65,7 @@ export class GitHubStore {
     const tree = await call('POST', `/repos/${id}/git/trees`, { base_tree: base.tree.sha, tree: [...changes].map(([path, content]) => ({ path, mode: '100644', type: 'blob', content })) });
     const c = await call('POST', `/repos/${id}/git/commits`, { message, tree: tree.sha, parents: [head] });
     try { await call('PATCH', `/repos/${id}/git/refs/heads/${this.branch.get(id)}`, { sha: c.sha, force: false }); } catch (e) {
-      if (e.status === 422 || e.status === 409) throw new Conflict('先に別の保存がありました');
+      if (e.status === 422 || e.status === 409) throw new Conflict('別の保存との競合');
       throw e;
     }
     return c.sha;
@@ -89,20 +89,20 @@ export class LocalStore {
   }
   async create(name, title, files) {
     const all = await this.all(), id = `local/${name}`;
-    if (all[id]) throw new Error('同じ名前のプロジェクトがあります');
+    if (all[id]) throw new Error('同名のプロジェクトが存在');
     all[id] = { versions: [{ sha: '1', message: 'プロジェクトを作成', author: this.me.login, at: new Date().toISOString(), files: new Map(files), paths: [...files.keys()] }] };
     await idb.set('local', all);
     return id;
   }
   async open(id) {
     const p = (await this.all())[id];
-    if (!p) throw new Error('プロジェクトがありません');
+    if (!p) throw new Error('プロジェクトが存在しない');
     const v = p.versions[p.versions.length - 1];
     return { head: v.sha, files: new Map(v.files) };
   }
   async commit(id, head, changes, message) {
     const all = await this.all(), vs = all[id].versions, last = vs[vs.length - 1];
-    if (last.sha !== head) throw new Conflict('先に別の保存がありました');
+    if (last.sha !== head) throw new Conflict('別の保存との競合');
     const sha = String(vs.length + 1);
     vs.push({ sha, message, author: this.me.login, at: new Date().toISOString(), files: new Map([...last.files, ...changes]), paths: [...changes.keys()] });
     await idb.set('local', all);

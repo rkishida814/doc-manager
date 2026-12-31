@@ -1,8 +1,7 @@
 #!/usr/bin/env node
 // AI（や人）がターミナルから原稿の一部だけを読み書きするための道具。プロジェクトのリポジトリを clone したフォルダで使う
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
-import { execFile, execFileSync } from 'node:child_process';
-import { promisify } from 'node:util';
+import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { splitBlocks, joinBlocks, plainOf, newId, toLines, parseJSON, levelsOf, levelOfBlock, tagOfLevel, depthOf, unescapeHTML } from '../src/core/blocks.js';
 import { unitsOf } from '../src/core/text.js';
@@ -11,7 +10,7 @@ import { addDays, dayKey } from '../src/core/points.js';
 
 const USAGE = `doc は「${RUN}」の略
 
-プロジェクトを開く（どのフォルダでも可。gh でのログインが必要）
+プロジェクトを開く（どのフォルダでも可。git か gh での GitHub へのログインが必要）
   doc list                                プロジェクトの題名の一覧
   doc open <題名>                         題名で探し、いまのフォルダの下に取得（取得済みなら最新にする）して、目次を表示
 
@@ -28,18 +27,45 @@ const USAGE = `doc は「${RUN}」の略
   doc save "<何をしたか>"                 commit と push`;
 
 const fail = (m) => { console.error(m); process.exit(1); };
-const AUTH = ['-c', 'credential.https://github.com.helper=!gh auth git-credential']; // git の認証が未設定の PC では、gh のログインを使う
+
+// GitHub へのログイン。環境変数 → gh → git（Windows では、Git に付属の Git Credential Manager）の順に、使えるものを使う。
+// 鍵は GitHub への要求だけに使い、表示も保存もしない
+const quiet = (file, a, o) => { try { return execFileSync(file, a, { encoding: 'utf8', stdio: ['pipe', 'pipe', 'ignore'], ...o }).trim(); } catch { return ''; } };
+const TOKENS = [
+  () => process.env.GH_TOKEN || process.env.GITHUB_TOKEN,
+  () => quiet('gh', ['auth', 'token'], { timeout: 10000 }),
+  () => {
+    console.error('git に保存された GitHub のログインを使用（ログイン画面が出たら、ログインしてください）');
+    return quiet('git', ['credential', 'fill'], { input: 'protocol=https\nhost=github.com\n\n', env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: '', SSH_ASKPASS: '' }, timeout: 180000 }).match(/^password=(.+)$/m)?.[1];
+  },
+];
+async function login() {
+  for (const get of TOKENS) {
+    const token = get();
+    if (!token) continue;
+    const api = (url, accept = 'application/vnd.github+json') => fetch(`https://api.github.com${url}`, { headers: { Accept: accept, 'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': 'doc-manager', Authorization: `Bearer ${token}` } });
+    let r;
+    try { r = await api('/user'); } catch { return fail('GitHub に接続できません。通信状態を確認してください'); }
+    if (r.ok) return { api, name: (await r.json()).login };
+  }
+  return fail('GitHub にログインしていません。Windows では git credential-manager github login、gh がある PC では gh auth login を実行してください');
+}
+// git の認証が未設定でも、gh があればそのログインを使う
+const AUTH = quiet('gh', ['--version']) ? ['-c', 'credential.https://github.com.helper=!gh auth git-credential'] : [];
 let [cmd, ...args] = process.argv.slice(2);
 if (!cmd || cmd === 'help') { console.log(USAGE); process.exit(0); }
 
 // GitHub にある自分のプロジェクトを、題名で探す
 async function projects() {
-  const gh = async (...a) => (await promisify(execFile)('gh', a, { encoding: 'utf8', maxBuffer: 5e7 })).stdout;
-  let repos;
-  try { repos = (await gh('api', '--paginate', 'user/repos?per_page=100&sort=pushed', '--jq', '.[] | select(.topics | index("doc-manager")) | .full_name')).split('\n').filter(Boolean); } catch (e) { return fail(e.code === 'ENOENT' ? 'gh（GitHub CLI）がありません。https://cli.github.com から入れて、gh auth login を実行してください' : `GitHub から一覧を取得できません。gh auth status で確かめてください\n${e.stderr || e.message}`); }
+  const { api } = await login(), repos = [];
+  for (let page = 1; ; page++) {
+    const l = await (await api(`/user/repos?per_page=100&sort=pushed&page=${page}`)).json();
+    repos.push(...l.filter((r) => r.topics?.includes('doc-manager')).map((r) => r.full_name));
+    if (l.length < 100) break;
+  }
   return Promise.all(repos.map(async (repo) => {
-    const text = await gh('api', '-H', 'Accept: application/vnd.github.raw+json', `repos/${repo}/contents/project.json`).catch(() => '');
-    return { repo, title: parseJSON(text, {}).title || repo.split('/')[1] };
+    const r = await api(`/repos/${repo}/contents/project.json`, 'application/vnd.github.raw+json');
+    return { repo, title: (r.ok ? parseJSON(await r.text(), {}).title : '') || repo.split('/')[1] };
   }));
 }
 const showList = (l) => l.map((x) => `  ${x.title}（${x.repo}）`).join('\n');
@@ -56,7 +82,7 @@ if (cmd === 'open') {
     try { from = git('remote', 'get-url', 'origin').trim().replace(/\.git$/, ''); } catch { /* Git のフォルダではない */ }
     if (!from.toLowerCase().endsWith(repo.toLowerCase())) fail(`同じ名前の別のフォルダがあります。別の場所で実行してください：${dir}`);
     try { git(...AUTH, 'pull', '--ff-only', '-q'); } catch { fail(`最新にできませんでした。保存していない変更がないか、git status で確かめてください：${dir}`); }
-  } else try { execFileSync('gh', ['repo', 'clone', repo, dir, '--', '-q'], { stdio: ['ignore', 'ignore', 'inherit'] }); } catch { fail(`取得できませんでした：${repo}`); }
+  } else try { execFileSync('git', [...AUTH, 'clone', '-q', `https://github.com/${repo}.git`, dir], { stdio: ['ignore', 'ignore', 'inherit'] }); } catch { fail(`取得できませんでした：${repo}`); }
   console.log(`${title} を開きました。以後のコマンドは、次のフォルダで実行：\n  ${dir}\n`);
   process.chdir(dir);
   cmd = 'outline';
@@ -106,7 +132,6 @@ function markQuote(html, quote, cid) {
   return parts.join('');
 }
 const marksIn = (html) => [...html.matchAll(/data-(refs|c|l)="([^"]*)"/g)].map((m) => `${m[1]}=${m[2]}`);
-const whoami = () => { try { return execFileSync('gh', ['api', 'user', '--jq', '.login'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { return fail('GitHub のユーザー名が分かりません。gh auth login を実行してください'); } };
 const comPath = (d) => `comments/${d.id}.json`;
 const comments = (d) => parseJSON(existsSync(comPath(d)) ? readFileSync(comPath(d), 'utf8') : '', []);
 const saveComments = (d, list) => { mkdirSync('comments', { recursive: true }); writeFileSync(comPath(d), toLines(list)); };
@@ -190,11 +215,11 @@ const run = {
     }
     fail('そのコメントは見つかりません');
   },
-  save() {
+  async save() {
     const git = (...a) => execFileSync('git', a, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] });
     const ours = ['project.json', 'library.json', 'docs', 'comments', 'points'].filter((p) => existsSync(p));
     if (!git('status', '--porcelain', '--', ...ours).trim()) { console.log('変更なし'); return; }
-    const me = whoami(), file = `points/${me}.json`;
+    const { name: me } = await login(), file = `points/${me}.json`;
     mkdirSync('points', { recursive: true });
     const days = parseJSON(existsSync(file) ? readFileSync(file, 'utf8') : '', {});
     writeFileSync(file, `${JSON.stringify(addDays(days, { [dayKey()]: { ai: 1 } }), null, 1)}\n`);
@@ -209,4 +234,4 @@ const run = {
   },
 };
 if (!Object.hasOwn(run, cmd)) fail(USAGE);
-run[cmd]();
+await run[cmd]();

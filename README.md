@@ -9,7 +9,7 @@
 ## AI に原稿を読み書きさせる
 
 どの PC でも、doc-manager の取得や原稿の場所の指定は要らない。AI には「doc-manager の〈プロジェクト名〉にコメントして」のように頼む。
-必要なもの：Node.js 20 以上、git、ログイン済みの `gh`（GitHub CLI）。
+必要なもの：Node.js 20 以上と git。GitHub へのログインは、git に保存されたもの（Windows では Git に付属の Git Credential Manager）を自動で使う。`gh`（GitHub CLI）は無くてもよい。
 
 ```bash
 npx --yes github:rkishida814/doc-manager open "<プロジェクト名>"

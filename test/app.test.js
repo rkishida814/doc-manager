@@ -96,7 +96,7 @@ test('選択パネル・見出し・コメント・返信・対応付け・AI', 
   assert.match(hover('refs').textContent, /図 0.*参考文献 0/s);
   assert.match(hover('read').textContent, /500 文字／分/s);
   assert.match(hover('format').textContent, /文書全体.*Times New Roman/s);
-  A.startReading(); assert.ok(S.reader); A.stopReading();
+  A.startReading(); assert.ok(S.reader); w.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape' })); assert.equal(S.reader, null);
 });
 test('文献の引用と番号、文献リスト', async () => {
   S.p.library.set('x1', { id: 'x1', title: 'Alpha', issued: { 'date-parts': [[2020]] } });
@@ -162,7 +162,8 @@ test('Word の読み込み先：選んだ方に必要な欄だけが出る', asy
 test('右側の目次から、レベルの変更と見出しの解除', () => {
   A.setSide('toc');
   const row = () => $$('.tocrow').find((x) => /The scaffold/.test(x.textContent)), n = $$('.tocrow').length;
-  const s = row().querySelector('select'); s.value = 'l2'; s.dispatchEvent(new w.Event('change'));
+  assert.doesNotMatch($('.side-toc .tocrow').textContent, /セクション/);
+  row().querySelector('button[title="レベルを下げる"]').click();
   assert.match(S.p.text('manuscript'), /<h3 [^>]*>The /);
   row().querySelector('button[title^="見出しを解除"]').click();
   assert.match(S.p.text('manuscript'), /<p [^>]*>The /);

@@ -330,12 +330,13 @@ function drawToc(now) {
     e.doc.forEach((n, pos) => { if (n.attrs.id === id) e.view.dispatch(levelAt(e.view.state.tr, pos, n, lv)); });
     drawToc(true);
   };
+  // 階層は字下げで示し、名称は出さない。変更のボタンは、行に乗せたときだけ出す
+  const shift = (x, n, mark, tip) => { const to = S.p.levels[x.depth + n]; return h('button.plain', { disabled: !to, title: tip, 'aria-label': `「${x.text}」の${tip}`, onclick: () => put(x.id, to.id) }, mark); };
   const choose = (list, now2, label, f) => h('select', { 'aria-label': label, title: label, onchange: (ev) => f(ev.target.value || null) }, list.map(([v, t]) => h('option', { value: v ?? '', selected: v === now2 }, t)));
   ui.toc.replaceChildren(
     ...(hs.length ? hs.map((x, i) => h('div.tocrow', { class: i === k ? 'on' : '', style: `padding-left:${Math.min(x.depth, 6) * 14}px` },
       h('button.item', { onclick: () => { e.scrollTo(x.pos); const { el } = S.eds.get(S.cur), d = e.view.nodeDOM(x.pos); el.scrollTop += d.getBoundingClientRect().top - el.getBoundingClientRect().top - 60; tocPick = { id: x.id, at: Date.now() }; drawToc(true); } }, x.text),
-      choose(levelNames().slice(1), x.lv, 'レベルの変更', (lv) => put(x.id, lv)),
-      h('button.plain', { title: '見出しを解除（本文に戻す）', 'aria-label': `「${x.text}」の見出しを解除`, onclick: () => { put(x.id, null); toast('見出しを解除（文章は残存、取り消しは ⌘Z）'); e.view.focus(); } }, '×')))
+      h('span.toc-acts', {}, shift(x, -1, '←', 'レベルを上げる'), shift(x, 1, '→', 'レベルを下げる'), h('button.plain', { title: '見出しを解除（本文に戻す）', 'aria-label': `「${x.text}」の見出しを解除`, onclick: () => { put(x.id, null); toast('見出しを解除（文章は残存、取り消しは ⌘Z）'); e.view.focus(); } }, '×'))))
       : [h('p.note', {}, '見出しなし。段落を選択し、下の「選択中の段落」でレベルを設定。')]),
     h('div.side-foot', {}, $from.depth === 1 && h('label.line', {}, '選択中の段落', choose(levelNames(), $from.parent.type.name === 'heading' ? $from.parent.attrs.lv : null, '選択中の段落のレベル', (lv) => { cmd(setLevel(lv)); drawToc(true); })),
       h('button', { onclick: guard(editLevels) }, 'レイアウトレベルの設定…')));
@@ -552,8 +553,13 @@ function startReading() {
   S.reader.flush = () => { if (acc) p.count('read', acc); };
   e.ed.view.setProps({}); // 編集できるかどうかを読み直させる
   ui.stage.classList.add('reading');
-  drawBanner(['原稿確認モード：左ボタンの長押しで進行', h('button', { onclick: () => stopReading() }, '終了')]);
+  drawBanner(['原稿確認モード：左ボタンの長押しで進行', h('button', { onclick: () => stopReading() }, '終了（Esc）')]);
 }
+window.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || !S.reader || document.querySelector('dialog[open]')) return; // 画面を開いているときの Esc は、その画面を閉じる
+  e.preventDefault();
+  stopReading();
+}, { capture: true });
 function stopReading() {
   const { reader } = S;
   if (!reader) return;

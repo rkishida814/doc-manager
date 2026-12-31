@@ -36,8 +36,10 @@ export function createPops(host, { area, avoid, defs }) {
     return p;
   });
   const shown = () => pops.filter((p) => !p.el.hidden);
-  // パネルの入力欄を使っている間は、離れても閉じない
-  const held = () => { const a = document.activeElement; return Boolean(a?.closest('.zp') && /^(SELECT|TEXTAREA|INPUT)$/.test(a.tagName) && !/^(range|checkbox)$/.test(a.type)); };
+  // 選択欄を開いている間と、入力欄に書きかけの文字がある間は、離れても閉じない。クリックしただけの入力欄では、閉じる
+  let began = '';
+  on(host, 'focusin', (e) => { if (inside(e)) began = e.target.value; });
+  const held = () => { const a = document.activeElement; return Boolean(a?.closest('.zp') && (a.tagName === 'SELECT' || (/^(TEXTAREA|INPUT)$/.test(a.tagName) && !/^(range|checkbox)$/.test(a.type) && a.value !== began))); };
 
   function open(p) {
     clearTimeout(closing);
@@ -88,7 +90,8 @@ export function createPops(host, { area, avoid, defs }) {
     clearTimeout(closing);
     closing = setTimeout(() => {
       if (dragging || held() || p.el.matches(':hover')) return;
-      hide(); // ほかのアイコンも残さない。次に出るのは、また動かして止めたとき
+      hide(); // ほかのアイコンも残さない。次に出るのは、カーソルが止まって 0.3 秒後
+      arm(); // 閉じるまでの間に、もう止まっていることがある
     }, p.panel ? CLOSE : 0);
   }
   function hide() {
@@ -102,7 +105,11 @@ export function createPops(host, { area, avoid, defs }) {
   const near = ({ x, y }) => shown().some((p) => { const r = p.el.getBoundingClientRect(); return Math.hypot(Math.max(r.left - x, x - r.right, 0), Math.max(r.top - y, y - r.bottom, 0)) <= AWAY; });
   function arm() {
     clearTimeout(waiting);
-    if (ready && last) waiting = setTimeout(() => { if (last && !shown().length) show(last.x, last.y); }, WAIT);
+    if (ready && last) waiting = setTimeout(() => {
+      if (!last || shown().length) return;
+      if (!target?.isConnected) target = document.elementFromPoint(last.x, last.y); // 待つ間に、本文が描き直された
+      show(last.x, last.y);
+    }, WAIT);
   }
 
   // 置き場所は、アイコンの大きさだけで決める。その角に入らない・重なるなら、同じ側の真横・反対の上下、反対側、の順に探す
@@ -136,6 +143,8 @@ export function createPops(host, { area, avoid, defs }) {
   const inside = (e) => e.target.closest?.('.zp');
   on(document, 'mousemove', (e) => {
     const x = e.clientX, y = e.clientY;
+    if (dragging && !e.buttons) dragging = false; // ウィンドウの外でボタンを離した
+    if (!inside(e) && document.activeElement?.closest('.zp select')) document.activeElement.blur(); // ここに動きが届くのは、選択欄が閉じたあと
     if (dragging || held()) return;
     if (inside(e)) { last = { x, y }; return; }
     target = e.target;

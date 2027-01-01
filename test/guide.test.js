@@ -33,6 +33,37 @@ test('コメントの対象は、書式の切れ目をまたいでもよい', ()
     assert.match(doc('comments'), /「Student’s t-test」[^]*「p < 0\.05」/);
   } finally { rmSync(dir, { recursive: true }); }
 });
+test('コメントは最新だけを出し、必要な分だけさかのぼる', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'dm-'));
+  try {
+    for (const d of ['docs', 'comments']) mkdirSync(path.join(dir, d));
+    writeFileSync(path.join(dir, 'project.json'), JSON.stringify({ title: 'T', docs: [{ id: 'm', title: 'M' }] }));
+    writeFileSync(path.join(dir, 'docs/m.html'), '<h1 id="h1">A</h1>\n<p id="x"><span data-c="c1">One</span>.</p>\n<h1 id="h2">B</h1>\n<p id="y"><span data-c="c2">Two</span> <span data-c="c3">Three</span>.</p>\n');
+    const at = '2027-01-01T00:00:00Z', say = (id, text) => ({ id, author: 'A', at, text });
+    writeFileSync(path.join(dir, 'comments/m.json'), JSON.stringify([{ ...say('c1', '最初'), replies: [say('r1', '途中'), say('r2', `最新${'あ'.repeat(200)}終わり`)] }, { ...say('c2', '別件'), replies: [] }, { ...say('c3', '済み'), resolved: true, replies: [] }]));
+    const doc = (...a) => { const r = spawnSync(process.execPath, [path.resolve('bin/doc.js'), ...a], { cwd: dir, encoding: 'utf8', env: { ...process.env, HOME: dir, USERPROFILE: dir } }); return r.stdout + r.stderr; };
+    const has = (out, yes, no) => { for (const s of yes) assert.ok(out.includes(s), `${s} がない：${out}`); for (const s of no) assert.ok(!out.includes(s), `${s} がある：${out}`); };
+    has(doc('comments'), ['3/3 A：最新', '全 205 字', '別件'], ['最初', '途中', '終わり', '済み']);
+    has(doc('comments', 'h1'), ['(c1)'], ['(c2)']);
+    has(doc('comments', 'h2', 'all'), ['(c2)', '(c3)', '解決済み'], ['(c1)']);
+    has(doc('thread', 'c1'), ['終わり', 'doc thread c1 2', 'doc thread c1 1'], ['途中']);
+    has(doc('thread', 'c1', '2'), ['2/3 A（2027-01-01）：途中'], ['終わり']);
+    has(doc('thread', 'c1', '1'), ['1/3', '最初'], ['途中', '1 つ前']);
+    has(doc('thread', 'c1', '1-2'), ['最初', '途中'], ['終わり']);
+    has(doc('thread', 'c1', 'all'), ['最初', '途中', '終わり'], ['1 つ前']);
+    has(doc('thread', 'c1', '4'), ['3 件です'], ['最初']);
+    has(doc('thread', 'c9'), ['見つかりません'], []);
+    const file = () => readFileSync(path.join(dir, 'comments/m.json'), 'utf8') + readFileSync(path.join(dir, 'docs/m.html'), 'utf8'), was = file();
+    has(doc('comment', 'x', 'One', 'い'.repeat(201)), ['投稿していません', '201 字', '--max'], ['コメント追加']);
+    has(doc('reply', 'c2', 'い'.repeat(201)), ['投稿していません'], ['返信追加']);
+    has(doc('reply', 'c2', 'い', '--max'), ['字数を指定'], ['返信追加']);
+    assert.equal(file(), was);
+    has(doc('reply', 'c2', 'a'.repeat(400)), ['返信追加'], []);
+    has(doc('reply', 'c2', 'い'), ['投稿していません', '続けて書いた 200 字'], ['返信追加']);
+    has(doc('reply', 'c1', 'い'.repeat(300), '--max', '300'), ['返信追加'], []);
+    has(doc('comment', 'y', 'Two', 'い'.repeat(200)), ['コメント追加'], []);
+  } finally { rmSync(dir, { recursive: true }); }
+});
 test('フォルダの外でも、同じコマンドで使える', () => {
   const home = mkdtempSync(path.join(tmpdir(), 'dm-')), env = { ...process.env, HOME: home, USERPROFILE: home };
   const doc = (cwd, ...a) => { const r = spawnSync(process.execPath, [path.resolve('bin/doc.js'), ...a], { cwd, encoding: 'utf8', env }); return r.stdout + r.stderr; };

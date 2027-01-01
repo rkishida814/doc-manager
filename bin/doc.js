@@ -6,7 +6,7 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import { splitBlocks, joinBlocks, plainOf, newId, toLines, parseJSON, levelsOf, levelOfBlock, tagOfLevel, depthOf, unescapeHTML } from '../src/core/blocks.js';
 import { unitsOf } from '../src/core/text.js';
-import { guideFiles, RUN } from '../src/core/guide.js';
+import { guideFiles, RUN, LIMIT } from '../src/core/guide.js';
 import { addDays, dayKey } from '../src/core/points.js';
 
 const USAGE = `doc は「${RUN}」の略
@@ -22,9 +22,11 @@ const USAGE = `doc は「${RUN}」の略
   doc set <id>            < 標準入力      段落の中身を置き換え
   doc insert <id>         < 標準入力      その後ろに追加（1 行 = 1 段落）
   doc rm <id>                             段落を削除
-  doc comments [all]                      未解決の（all ならすべての）コメント
+  doc comments [<id>] [all]               未解決のコメントの一覧（最新の 1 件だけ。長いものは途中まで）。id を付けるとその節か段落だけ、all で解決済みも
+  doc thread <コメントの id> [範囲]       コメントのやりとり。範囲なし = 最新だけ、3 = 3 件目、1-3 = 1〜3 件目、all = 全部
   doc comment <id> "<対象の語句>" "<コメント>"
   doc reply <コメントの id> "<返信>"
+                                          どちらも 1 件 ${LIMIT} 字まで（半角は 0.5 字）。ユーザーが認めたときだけ、末尾に --max <字数>
   doc save                                commit と push（変更の内容は自動で記録）。フォルダの外では、変更のあるプロジェクトが対象
 
 フォルダを指定するときは、末尾に -C <フォルダ>`;
@@ -172,6 +174,43 @@ function summary() {
   return `AI：${[c && `コメント ${c} 件`, r && `返信 ${r} 件`, n && `本文 ${n} 段落`].filter(Boolean).join('、') || '編集'}`;
 }
 
+// 見出しの id ならその節、段落の id ならその段落
+function section(id) {
+  const { d, i, b } = locate(id);
+  let end = i + 1;
+  if (depth(b) !== null) while (end < d.blocks.length && !(depth(d.blocks[end]) !== null && depth(d.blocks[end]) <= depth(b))) end++;
+  return d.blocks.slice(i, end);
+}
+// コメントの見出しの行（対象の箇所と語句）と、やりとり（古い順）
+function headOf(d, c) {
+  const b = d.blocks.find((x) => x.val.includes(`data-c="${c.id}"`)), at = b?.id || c.spot?.b;
+  const q = [...(b?.val || '').matchAll(new RegExp(`<span data-c="${c.id}">(.*?)</span>`, 'g'))].map((m) => m[1]).join('');
+  return { at, head: `(${c.id}) ${d.title} [${b?.id || (c.spot ? `${c.spot.b}（対象の文章は削除済み）` : '本文から消えた箇所')}]「${plainOf(q)}」${c.resolved ? '解決済み' : ''}` };
+}
+const talk = (c) => [c, ...(c.replies || [])];
+// 字数（半角は 0.5 字）。コメントと返信は LIMIT 字まで、一覧に出すのも LIMIT 字まで
+const width = (ch) => (/[\u0020-\u024f\uff61-\uff9f]/.test(ch) ? 0.5 : 1);
+const size = (s) => Math.ceil([...s].reduce((n, ch) => n + width(ch), 0));
+function cut(s) {
+  let n = 0;
+  const end = [...s].findIndex((ch) => (n += width(ch)) > LIMIT);
+  return end < 0 ? s : `${[...s].slice(0, end).join('')}…（全 ${size(s)} 字）`;
+}
+// 長いコメントを止める。返信を分けて書いても、直前に続けて書いた AI の分（10 分以内）は合計で数える
+function checkSize(text, max, before = []) {
+  const k = before.findLastIndex((m) => m.author !== 'AI' || Date.now() - Date.parse(m.at) > 6e5), run = before.slice(k + 1).reduce((n, m) => n + size(m.text), 0), n = size(text) + run;
+  if (n <= max) return;
+  fail(`投稿していません。${n} 字あり、上限の ${max} 字を超えています${run ? `（直前に続けて書いた ${run} 字を含む）` : ''}。
+要点だけに短くしてください。分けて投稿しないでください。
+どうしても短くできないときは、ユーザーに「理由」と「必要な字数」を伝えて許可を求め、認められたら末尾に --max <認められた字数> を付けて実行してください。許可なしに --max を使わないでください。`);
+}
+function takeMax() {
+  const i = args.indexOf('--max');
+  if (i < 0) return LIMIT;
+  const [, v] = args.splice(i, 2);
+  return /^[1-9]\d*$/.test(v) ? Number(v) : fail('--max には字数を指定してください');
+}
+
 const run = {
   outline() {
     console.log(`レイアウトレベル：${levels.map((l) => `${l.name} = <${tagOfLevel(l.id)}${tagOfLevel(l.id) === 'h5' ? ` data-lv="${l.id}"` : ''}>`).join('、')}`);
@@ -185,12 +224,7 @@ const run = {
       });
     }
   },
-  read() {
-    const { d, i, b } = locate(args[0]);
-    let end = i + 1;
-    if (depth(b) !== null) while (end < d.blocks.length && !(depth(d.blocks[end]) !== null && depth(d.blocks[end]) <= depth(b))) end++;
-    console.log(d.blocks.slice(i, end).map((x) => x.val).join('\n'));
-  },
+  read() { console.log(section(args[0]).map((x) => x.val).join('\n')); },
   find() {
     const q = args.join(' ').toLowerCase();
     if (!q) fail(USAGE);
@@ -221,16 +255,36 @@ const run = {
   },
   rm() { const { d, i } = locate(args[0]); d.blocks.splice(i, 1); write(d); console.log('削除'); },
   comments() {
+    const id = args.find((a) => a !== 'all'), only = id && new Set(section(id).map((b) => b.id));
+    let n = 0;
     for (const d of docs) for (const c of comments(d)) {
-      if (c.resolved && args[0] !== 'all') continue;
-      const b = d.blocks.find((x) => x.val.includes(`data-c="${c.id}"`));
-      const q = [...(b?.val || '').matchAll(new RegExp(`<span data-c="${c.id}">(.*?)</span>`, 'g'))].map((m) => m[1]).join('');
-      console.log(`(${c.id}) ${d.title} [${b?.id || (c.spot ? `${c.spot.b}（対象の文章は削除済み）` : '本文から消えた箇所')}]「${plainOf(q)}」\n  ${c.author}：${c.text}${(c.replies || []).map((r) => `\n    ${r.author}：${r.text}`).join('')}`);
+      const { at, head } = headOf(d, c), all = talk(c), m = all.at(-1);
+      if ((c.resolved && !args.includes('all')) || (only && !only.has(at))) continue;
+      n++;
+      console.log(`${head}\n  ${all.length}/${all.length} ${m.author}：${cut(m.text)}`);
     }
+    console.log(n ? '\n「3/3」は、3 件のやりとりの 3 件目（最新）。続きや前のやりとりは doc thread <コメントの id> [範囲]' : 'コメントなし');
+  },
+  thread() {
+    const [cid, want = ''] = args;
+    if (!cid) fail(USAGE);
+    for (const d of docs) {
+      const c = comments(d).find((x) => x.id === cid);
+      if (!c) continue;
+      const all = talk(c), n = all.length, m = want.match(/^(\d+)(?:-(\d+))?$/);
+      if (want && want !== 'all' && !m) fail('範囲は、3、1-3、all のどれかで指定してください');
+      const a = want === 'all' ? 1 : m ? Number(m[1]) : n, z = want === 'all' ? n : m ? Math.min(Number(m[2] ?? m[1]), n) : n;
+      if (a < 1 || a > z) fail(`このコメントのやりとりは ${n} 件です（1〜${n} で指定）`);
+      console.log(`${headOf(d, c).head}\n${all.slice(a - 1, z).map((x, i) => `  ${a + i}/${n} ${x.author}（${(x.at || '').slice(0, 10)}）：${x.text}`).join('\n')}`);
+      if (a > 1) console.log(`\n1 つ前：doc thread ${cid} ${a - 1}${a > 2 ? `　最初：doc thread ${cid} 1` : ''}`);
+      return;
+    }
+    fail('そのコメントは見つかりません');
   },
   comment() {
-    const [id, quote, text] = args, { d, i, b } = locate(id);
+    const max = takeMax(), [id, quote, text] = args, { d, i, b } = locate(id);
     if (!text) fail(USAGE);
+    checkSize(text, max);
     const cid = newId('c'), val = markQuote(b.val, quote, cid);
     if (!val) fail('対象の語句が、この段落の中に見つかりません。本文にあるとおりに書いてください（引用番号は含めない）');
     d.blocks[i].val = val;
@@ -239,11 +293,12 @@ const run = {
     console.log(`コメント追加：(${cid})`);
   },
   reply() {
-    const [cid, text] = args;
+    const max = takeMax(), [cid, text] = args;
     if (!text) fail(USAGE);
     for (const d of docs) {
       const list = comments(d), c = list.find((x) => x.id === cid);
       if (!c) continue;
+      checkSize(text, max, talk(c));
       (c.replies ||= []).push({ id: newId('c'), author: 'AI', at: new Date().toISOString(), text });
       saveComments(d, list);
       console.log('返信追加');

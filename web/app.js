@@ -450,16 +450,43 @@ function refsPanel(box) {
     m.cats.push(c);
     return c.id;
   };
-  const editRef = guard(async (r) => { const v = await ask('名前・分類の変更', [{ label: '名前', value: r.name }, ...catFields(r.cat || '')]); if (v) { if (v[0]) r.name = v[0]; r.cat = pickCat(v.slice(1)); done(); } });
+  const cleanPath = (s) => s.trim().replace(/^(['"])(.*)\1$/, '$2').trim();
+  const parsePaths = (s) => [...new Set(String(s || '').split(/\r?\n/).map(cleanPath).filter(Boolean))];
+  const joinDir = (dir, name) => `${dir.replace(/[\\/]+$/, '')}${dir.includes('\\') ? '\\' : '/'}${name}`;
+  const pathField = (value, label = 'ファイルのパス（AI 用・任意）') => ({
+    label, value, multiline: true,
+    hint: 'エクスプローラーや Finder でコピーしたパスをそのまま貼付（複数 PC は改行で追加）',
+    note: 'PC 名の入力は不要。実行中の PC に実在するパスを AI が自動判別します。',
+  });
+  const editRef = guard(async (r) => {
+    const own = [...(r.paths || []), ...(r.path ? [r.path] : [])].join('\n');
+    const fields = [{ label: '名前', value: r.name }, ...catFields(r.cat || ''), ...(!r.url ? [pathField(own)] : [])];
+    const v = await ask('名前・分類の変更', fields);
+    if (!v) return;
+    if (v[0]) r.name = v[0];
+    const catEnd = r.url ? v.length : v.length - 1;
+    r.cat = pickCat(v.slice(1, catEnd));
+    if (!r.url) {
+      const ps = parsePaths(v.at(-1));
+      if (ps.length) r.paths = ps; else delete r.paths;
+      delete r.path;
+    }
+    done();
+  });
   const editCat = guard(async (c) => { const v = await ask('分類の変更', [{ label: '名前', value: c.name }, { label: '上位の分類', options: optsOf(c), value: c.parent || '' }]); if (v) { if (v[0]) c.name = v[0]; c.parent = v[1] || null; done(); } });
   const removeCat = (c) => { for (const r of m.refs) if (r.cat === c.id) r.cat = c.parent || null; for (const x of m.cats) if (x.parent === c.id) x.parent = c.parent || null; m.cats = m.cats.filter((x) => x !== c); done(); };
   const add = (list) => { m.refs.push(...list); S.p.count('refs', list.length); done(); };
   const addFiles = guard(async () => {
     if (!files.canLink()) throw new Error('この PC のファイルへのリンクは、Chrome か Edge のみ対応');
     const hs = await window.showOpenFilePicker({ multiple: true });
-    const v = await ask('分類の選択', catFields(), '追加');
+    const pf = pathField('', hs.length === 1 ? `「${hs[0].name}」のパス（AI 用・任意）` : '選択ファイルが入っているフォルダのパス（AI 用・任意）');
+    const v = await ask('分類の選択', [...catFields(), pf], '追加');
     if (!v) return;
-    const cat = pickCat(v), list = hs.map((x) => ({ id: newId('r'), name: x.name.replace(/\.[^.]+$/, ''), file: x.name, cat }));
+    const cat = pickCat(v.slice(0, -1)), ps = parsePaths(v.at(-1));
+    const list = hs.map((x) => {
+      const paths = hs.length === 1 ? ps : ps.map((d) => joinDir(d, x.name));
+      return { id: newId('r'), name: x.name.replace(/\.[^.]+$/, ''), file: x.name, cat, ...(paths.length ? { paths } : {}) };
+    });
     await Promise.all(list.map((r, i) => files.link(pid, r.id, hs[i])));
     add(list);
   });
@@ -475,26 +502,23 @@ function refsPanel(box) {
   });
   const addFolder = guard(async () => toast(`検索フォルダに「${await files.addFolder(pid)}」を登録`));
   const askDir = (title, cur = {}) => ask(title, [
-    { label: 'PC 名（空欄なら全 PC 共通）', value: cur.pc ?? (localStorage.dm_pc || ''), hint: '例：MacBook-Pro、Lab-PC（hostname と一致させると自動判別）' },
-    { label: 'フォルダのフルパス', value: cur.path || '', hint: '例：/Users/name/Documents/whisker-paper または C:\\Users\\name\\whisker-paper' },
+    { label: 'フォルダのパス', value: cur.path || '', hint: '例：C:\\Users\\name\\whisker-paper または /Users/name/whisker-paper', note: '複数 PC のフォルダをそのまま追加可能（PC 名の入力は不要、実在する側を自動判別）。' },
   ], cur.id ? '変更' : '登録');
   const addRefDir = guard(async () => {
-    const v = await askDir('AI 用のフォルダパスを登録');
+    const v = await askDir('AI 用の共通フォルダパスを登録');
     if (!v) return;
-    const [pc, dir] = v;
-    if (!dir) throw new Error('フォルダのフルパスを入力してください');
-    if (pc) localStorage.dm_pc = pc;
-    (m.refDirs ||= []).push({ id: newId('p'), pc, path: dir });
+    const dir = cleanPath(v[0]);
+    if (!dir) throw new Error('フォルダのパスを入力してください');
+    (m.refDirs ||= []).push({ id: newId('p'), path: dir });
     done();
   });
   const editRefDir = guard(async (d) => {
-    const v = await askDir('AI 用のフォルダパスを変更', d);
+    const v = await askDir('AI 用の共通フォルダパスを変更', d);
     if (!v) return;
-    const [pc, dir] = v;
-    if (!dir) throw new Error('フォルダのフルパスを入力してください');
-    if (pc) localStorage.dm_pc = pc;
-    d.pc = pc;
+    const dir = cleanPath(v[0]);
+    if (!dir) throw new Error('フォルダのパスを入力してください');
     d.path = dir;
+    delete d.pc;
     done();
   });
   const removeRefDir = (d) => {
@@ -503,17 +527,17 @@ function refsPanel(box) {
     done();
   };
   const dirRow = (d) => h('div.refrow', {},
-    h('div.item', {}, d.pc || '全 PC 共通', h('small', {}, d.path)),
-    h('button.plain', { title: 'PC 名・パスの変更', 'aria-label': `フォルダ「${d.path}」の変更`, onclick: () => editRefDir(d) }, icon(ICONS.pen)),
+    h('div.item', {}, h('small', {}, d.path)),
+    h('button.plain', { title: 'パスの変更', 'aria-label': `フォルダ「${d.path}」の変更`, onclick: () => editRefDir(d) }, icon(ICONS.pen)),
     h('button.plain', { title: '登録を削除', 'aria-label': `フォルダ「${d.path}」を削除`, onclick: () => removeRefDir(d) }, '×'));
   return [
     h('h3', {}, '参考資料'), tree(null), m.refs.filter((r) => !cats.some((c) => c.id === r.cat)).map(row), !cats.length && !m.refs.length && h('p.note', {}, '登録なし'),
     h('h3', {}, '追加'),
     h('div.row', {}, h('button', { onclick: addFiles }, 'この PC のファイル'), h('button', { onclick: addURL }, '共有リンク'), h('button', { onclick: addCat }, '分類'),
       files.canLink() && h('button', { title: '共同編集者が追加した資料を、同名ファイルで検索するフォルダ', onclick: addFolder }, '検索フォルダを登録'),
-      h('button', { title: '手元の PC の AI（doc refs）が図・PDF のフルパスを辿れるようにフォルダパスを登録', onclick: addRefDir }, 'PC のパスを登録')),
-    Boolean(m.refDirs?.length) && [h('h3', {}, 'AI 用のフォルダパス（PC ごと）'), m.refDirs.map(dirRow)],
-    h('p.note', {}, 'ファイル本体は Git の対象外。共有されるのは名前・分類・PC ごとのフォルダパスのみ。分類の変更はドラッグで可能。'),
+      h('button', { title: '複数ファイルをまとめて同じフォルダから探させたい場合の共通フォルダパス', onclick: addRefDir }, '共通フォルダパス')),
+    Boolean(m.refDirs?.length) && [h('h3', {}, 'AI 用の共通フォルダパス'), m.refDirs.map(dirRow)],
+    h('p.note', {}, 'ファイル本体は Git の対象外。各資料の編集（✎）でファイルごとのパスを直接登録できます（複数 PC は改行で追加・PC 名の入力不要）。'),
   ];
 }
 async function openRef(r) {

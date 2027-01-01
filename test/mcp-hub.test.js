@@ -210,6 +210,7 @@ test('リモート MCP サーバー：トークン発行・一覧・閲覧・コ
   assert.equal(init.data.result.serverInfo.name, 'doc-manager');
   const tools = await rpc('tools/list');
   assert.ok(tools.data.result.tools.some((t) => t.name === 'list_projects'));
+  assert.ok(tools.data.result.tools.some((t) => t.name === 'refs'));
   assert.ok(tools.data.result.tools.some((t) => t.name === 'reply'));
 
   const call = async (name, args = {}) => (await rpc('tools/call', { name, arguments: args })).data.result;
@@ -217,6 +218,7 @@ test('リモート MCP サーバー：トークン発行・一覧・閲覧・コ
   assert.match((await call('outline', { project: 'whisker-paper' })).content[0].text, /\[h1\] Methods/);
   assert.match((await call('read', { project: 'whisker-paper', id: 'h1' })).content[0].text, /800 C/);
   assert.match((await call('find', { project: 'whisker-paper', query: '800' })).content[0].text, /\[p1\]/);
+  assert.match((await call('refs', { project: 'whisker-paper' })).content[0].text, /参考資料なし/);
 
   // 200 字超過はエラーで拒否される
   const tooLong = await call('comment', { project: 'whisker-paper', block_id: 'p1', quote: '800 C', text: 'あ'.repeat(201), model: 'Gemini 2.5', session: 's1' });
@@ -266,5 +268,50 @@ test('bin/doc.js：まとめリポジトリ内のサブフォルダ（projects/<
     assert.match(doc('outline'), /\[h1\] Intro/);
     assert.match(doc('comment', 'p1', 'Whisker', '確認しました', '--model', 'TestModel'), /コメント追加.*AI #1（TestModel）/);
     assert.match(doc('comments'), /確認しました/);
+  } finally { rmSync(root, { recursive: true }); }
+});
+
+test('doc refs：PC ごとの基準フォルダから図・PDF の実在フルパスを自動解決する', async () => {
+  const { mergeFiles } = await import('../src/core/merge.js');
+  const root = mkdtempSync(path.join(tmpdir(), 'dm-refs-'));
+  try {
+    const proj = path.join(root, 'proj'), localAssets = path.join(root, 'my-files', 'nested');
+    mkdirSync(path.join(proj, 'docs'), { recursive: true });
+    mkdirSync(localAssets, { recursive: true });
+    writeFileSync(path.join(localAssets, 'figures.docx'), 'dummy');
+    writeFileSync(path.join(proj, 'project.json'), JSON.stringify({
+      title: 'whisker-paper',
+      docs: [{ id: 'm', title: '原稿' }],
+      cats: [{ id: 'fig', name: '図', parent: null }],
+      refs: [
+        { id: 'r1', name: 'figures', file: 'figures.docx', cat: 'fig' },
+        { id: 'r2', name: '総説', url: 'https://example.com/paper', cat: null },
+      ],
+      refDirs: [{ id: 'p0', pc: 'Other-PC', path: '/other/path' }],
+    }));
+    writeFileSync(path.join(proj, 'docs/m.html'), '<p id="p1">Text.</p>\n');
+
+    const doc = (env, ...a) => {
+      const r = spawnSync(process.execPath, [path.resolve('bin/doc.js'), ...a], {
+        cwd: proj, encoding: 'utf8', env: { ...process.env, HOME: root, USERPROFILE: root, ...env },
+      });
+      return r.stdout + r.stderr;
+    };
+    const pcEnv = { DOC_MANAGER_PC: 'MyMac.local' };
+    assert.match(doc(pcEnv, 'refs'), /figures\.docx（この PC 上で未検出）/);
+    assert.match(doc(pcEnv, 'refs', 'add-dir', path.join(root, 'my-files'), 'MyMac'), /登録：\[p/);
+    const out = doc(pcEnv, 'refs');
+    assert.match(out, new RegExp(path.join(localAssets, 'figures.docx').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+    assert.match(out, /https:\/\/example\.com\/paper/);
+    assert.match(out, /ほかの PC の登録フォルダ：[^]*Other-PC/);
+    assert.match(doc(pcEnv, 'refs', 'rm-dir', path.join(root, 'my-files')), /削除しました/);
+    assert.match(doc(pcEnv, 'refs'), /figures\.docx（この PC 上で未検出）/);
+
+    // project.json の refDirs が 3-way マージで両方残ること
+    const base = new Map([['project.json', JSON.stringify({ title: 'T', docs: [], cats: [], refs: [], refDirs: [] })]]);
+    const mine = new Map([['project.json', JSON.stringify({ title: 'T', docs: [], cats: [], refs: [], refDirs: [{ id: 'pa', pc: 'Mac', path: '/a' }] })]]);
+    const theirs = new Map([['project.json', JSON.stringify({ title: 'T', docs: [], cats: [], refs: [], refDirs: [{ id: 'pb', pc: 'Win', path: 'C:\\b' }] })]]);
+    const merged = JSON.parse(mergeFiles(base, mine, theirs).files.get('project.json'));
+    assert.equal(merged.refDirs.length, 2);
   } finally { rmSync(root, { recursive: true }); }
 });

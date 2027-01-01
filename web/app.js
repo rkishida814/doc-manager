@@ -474,12 +474,46 @@ function refsPanel(box) {
     if (v?.[0]) { m.cats.push({ id: newId('k'), name: v[0], parent: v[1] || null }); done(); }
   });
   const addFolder = guard(async () => toast(`検索フォルダに「${await files.addFolder(pid)}」を登録`));
+  const askDir = (title, cur = {}) => ask(title, [
+    { label: 'PC 名（空欄なら全 PC 共通）', value: cur.pc ?? (localStorage.dm_pc || ''), hint: '例：MacBook-Pro、Lab-PC（hostname と一致させると自動判別）' },
+    { label: 'フォルダのフルパス', value: cur.path || '', hint: '例：/Users/name/Documents/whisker-paper または C:\\Users\\name\\whisker-paper' },
+  ], cur.id ? '変更' : '登録');
+  const addRefDir = guard(async () => {
+    const v = await askDir('AI 用のフォルダパスを登録');
+    if (!v) return;
+    const [pc, dir] = v;
+    if (!dir) throw new Error('フォルダのフルパスを入力してください');
+    if (pc) localStorage.dm_pc = pc;
+    (m.refDirs ||= []).push({ id: newId('p'), pc, path: dir });
+    done();
+  });
+  const editRefDir = guard(async (d) => {
+    const v = await askDir('AI 用のフォルダパスを変更', d);
+    if (!v) return;
+    const [pc, dir] = v;
+    if (!dir) throw new Error('フォルダのフルパスを入力してください');
+    if (pc) localStorage.dm_pc = pc;
+    d.pc = pc;
+    d.path = dir;
+    done();
+  });
+  const removeRefDir = (d) => {
+    m.refDirs = (m.refDirs || []).filter((x) => x !== d);
+    if (!m.refDirs.length) delete m.refDirs;
+    done();
+  };
+  const dirRow = (d) => h('div.refrow', {},
+    h('div.item', {}, d.pc || '全 PC 共通', h('small', {}, d.path)),
+    h('button.plain', { title: 'PC 名・パスの変更', 'aria-label': `フォルダ「${d.path}」の変更`, onclick: () => editRefDir(d) }, icon(ICONS.pen)),
+    h('button.plain', { title: '登録を削除', 'aria-label': `フォルダ「${d.path}」を削除`, onclick: () => removeRefDir(d) }, '×'));
   return [
     h('h3', {}, '参考資料'), tree(null), m.refs.filter((r) => !cats.some((c) => c.id === r.cat)).map(row), !cats.length && !m.refs.length && h('p.note', {}, '登録なし'),
     h('h3', {}, '追加'),
     h('div.row', {}, h('button', { onclick: addFiles }, 'この PC のファイル'), h('button', { onclick: addURL }, '共有リンク'), h('button', { onclick: addCat }, '分類'),
-      files.canLink() && h('button', { title: '共同編集者が追加した資料を、同名ファイルで検索するフォルダ', onclick: addFolder }, '検索フォルダを登録')),
-    h('p.note', {}, 'ファイル本体は Git の対象外。共有されるのは名前と分類のみ。分類の変更はドラッグで可能。'),
+      files.canLink() && h('button', { title: '共同編集者が追加した資料を、同名ファイルで検索するフォルダ', onclick: addFolder }, '検索フォルダを登録'),
+      h('button', { title: '手元の PC の AI（doc refs）が図・PDF のフルパスを辿れるようにフォルダパスを登録', onclick: addRefDir }, 'PC のパスを登録')),
+    Boolean(m.refDirs?.length) && [h('h3', {}, 'AI 用のフォルダパス（PC ごと）'), m.refDirs.map(dirRow)],
+    h('p.note', {}, 'ファイル本体は Git の対象外。共有されるのは名前・分類・PC ごとのフォルダパスのみ。分類の変更はドラッグで可能。'),
   ];
 }
 async function openRef(r) {

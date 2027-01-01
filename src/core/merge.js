@@ -34,7 +34,7 @@ export function mergeFiles(base, mine, theirs) {
       const [B, M, T] = [b, m, t].map((s) => parseJSON(s, {}));
       const x = { ...T };
       for (const k of Object.keys(M)) if (JSON.stringify(M[k]) !== JSON.stringify(B[k])) x[k] = M[k];
-      for (const k of ['docs', 'cats', 'refs', 'levels']) if (B[k] || M[k] || T[k]) x[k] = byId(B[k] || [], M[k] || B[k] || [], T[k] || B[k] || []);
+      for (const k of ['docs', 'cats', 'refs', 'refDirs', 'levels']) if (B[k] || M[k] || T[k]) x[k] = byId(B[k] || [], M[k] || B[k] || [], T[k] || B[k] || []);
       out.set(path, JSON.stringify(x, null, 1) + '\n');
     } else if (path === 'library.json') out.set(path, toLines(byId(parseJSON(b, []), parseJSON(m, []), parseJSON(t, []))));
     else out.set(path, m);

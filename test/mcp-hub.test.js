@@ -271,46 +271,61 @@ test('bin/doc.js：まとめリポジトリ内のサブフォルダ（projects/<
   } finally { rmSync(root, { recursive: true }); }
 });
 
-test('doc refs：PC ごとの基準フォルダから図・PDF の実在フルパスを自動解決する', async () => {
+test('doc refs：事前登録・PC 名入力なしで PC 上の図・PDF を自動検出し、資料ごとの複数 PC パスも自動判別する', async () => {
   const { mergeFiles } = await import('../src/core/merge.js');
   const root = mkdtempSync(path.join(tmpdir(), 'dm-refs-'));
   try {
-    const proj = path.join(root, 'proj'), localAssets = path.join(root, 'my-files', 'nested');
+    const proj = path.join(root, 'paper-20261231');
+    const inboxDir = path.join(root, 'inbox', 'whisker-paper');
+    const altDir = path.join(root, 'elsewhere');
     mkdirSync(path.join(proj, 'docs'), { recursive: true });
-    mkdirSync(localAssets, { recursive: true });
-    writeFileSync(path.join(localAssets, 'figures.docx'), 'dummy');
+    mkdirSync(inboxDir, { recursive: true });
+    mkdirSync(altDir, { recursive: true });
+    const figPath = path.join(inboxDir, 'figures.docx');
+    const pdfPath = path.join(altDir, 'ref1.pdf');
+    writeFileSync(figPath, 'dummy-fig');
+    writeFileSync(pdfPath, 'dummy-pdf');
     writeFileSync(path.join(proj, 'project.json'), JSON.stringify({
       title: 'whisker-paper',
       docs: [{ id: 'm', title: '原稿' }],
       cats: [{ id: 'fig', name: '図', parent: null }],
       refs: [
         { id: 'r1', name: 'figures', file: 'figures.docx', cat: 'fig' },
-        { id: 'r2', name: '総説', url: 'https://example.com/paper', cat: null },
+        { id: 'r2', name: '先行論文', file: 'ref1.pdf', cat: null, paths: ['C:\\nonexistent\\ref1.pdf', pdfPath] },
+        { id: 'r3', name: '総説', url: 'https://example.com/paper', cat: null },
       ],
-      refDirs: [{ id: 'p0', pc: 'Other-PC', path: '/other/path' }],
     }));
     writeFileSync(path.join(proj, 'docs/m.html'), '<p id="p1">Text.</p>\n');
 
-    const doc = (env, ...a) => {
+    const doc = (...a) => {
       const r = spawnSync(process.execPath, [path.resolve('bin/doc.js'), ...a], {
-        cwd: proj, encoding: 'utf8', env: { ...process.env, HOME: root, USERPROFILE: root, ...env },
+        cwd: proj, encoding: 'utf8', env: { ...process.env, HOME: root, USERPROFILE: root },
       });
       return r.stdout + r.stderr;
     };
-    const pcEnv = { DOC_MANAGER_PC: 'MyMac.local' };
-    assert.match(doc(pcEnv, 'refs'), /figures\.docx（この PC 上で未検出）/);
-    assert.match(doc(pcEnv, 'refs', 'add-dir', path.join(root, 'my-files'), 'MyMac'), /登録：\[p/);
-    const out = doc(pcEnv, 'refs');
-    assert.match(out, new RegExp(path.join(localAssets, 'figures.docx').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
-    assert.match(out, /https:\/\/example\.com\/paper/);
-    assert.match(out, /ほかの PC の登録フォルダ：[^]*Other-PC/);
-    assert.match(doc(pcEnv, 'refs', 'rm-dir', path.join(root, 'my-files')), /削除しました/);
-    assert.match(doc(pcEnv, 'refs'), /figures\.docx（この PC 上で未検出）/);
 
-    // project.json の refDirs が 3-way マージで両方残ること
+    // 1. 事前パス登録ゼロでも、親フォルダ配下の inbox/whisker-paper/figures.docx を自動検出する
+    const first = doc('refs');
+    assert.ok(first.includes(figPath), first);
+    assert.match(first, /自動検出/);
+    // 2. r2 は Windows パスと実在パスの両方を持っていても、PC 名なしで実在パスを自動選択する
+    assert.ok(first.includes(pdfPath), first);
+    assert.match(first, /https:\/\/example\.com\/paper/);
+
+    // 3. 2 回目はローカルキャッシュから即時解決される
+    const second = doc('refs');
+    assert.ok(second.includes(figPath), second);
+    assert.doesNotMatch(second, /自動検出/);
+
+    // 4. doc refs set で引用符付きパスを渡してもクリーンに資料ごとへ保存される
+    assert.match(doc('refs', 'set', 'r1', `"${figPath}"`), /登録：\[r1\]/);
+    assert.match(doc('refs', 'add-dir', inboxDir), /登録：\[p/);
+    assert.match(doc('refs', 'rm-dir', inboxDir), /削除しました/);
+
+    // 5. project.json の refDirs が 3-way マージで両方残ること
     const base = new Map([['project.json', JSON.stringify({ title: 'T', docs: [], cats: [], refs: [], refDirs: [] })]]);
-    const mine = new Map([['project.json', JSON.stringify({ title: 'T', docs: [], cats: [], refs: [], refDirs: [{ id: 'pa', pc: 'Mac', path: '/a' }] })]]);
-    const theirs = new Map([['project.json', JSON.stringify({ title: 'T', docs: [], cats: [], refs: [], refDirs: [{ id: 'pb', pc: 'Win', path: 'C:\\b' }] })]]);
+    const mine = new Map([['project.json', JSON.stringify({ title: 'T', docs: [], cats: [], refs: [], refDirs: [{ id: 'pa', path: '/a' }] })]]);
+    const theirs = new Map([['project.json', JSON.stringify({ title: 'T', docs: [], cats: [], refs: [], refDirs: [{ id: 'pb', path: 'C:\\b' }] })]]);
     const merged = JSON.parse(mergeFiles(base, mine, theirs).files.get('project.json'));
     assert.equal(merged.refDirs.length, 2);
   } finally { rmSync(root, { recursive: true }); }

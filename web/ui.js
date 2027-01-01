@@ -39,7 +39,9 @@ export function dialog(title, body) {
   });
 }
 export const ask = (title, fields, okText = '決定') => dialog(title, (close) => {
-  const ins = fields.map((f) => (f.options ? h('select', {}, f.options.map(([v, t]) => h('option', { value: v, selected: v === (f.value ?? '') }, t))) : h('input', { type: 'text', value: f.value || '', placeholder: f.hint || '' })));
+  const ins = fields.map((f) => (f.options ? h('select', {}, f.options.map(([v, t]) => h('option', { value: v, selected: v === (f.value ?? '') }, t)))
+    : f.multiline ? h('textarea', { rows: f.rows || 2, value: f.value || '', placeholder: f.hint || '' })
+      : h('input', { type: 'text', value: f.value || '', placeholder: f.hint || '' })));
   return h('form', { onsubmit: (e) => { e.preventDefault(); close(ins.map((i) => i.value.trim())); } },
     fields.map((f, i) => h('label.field', {}, h('span', {}, f.label), ins[i], f.note && h('small', {}, f.note))),
     h('div.actions', {}, h('button', { type: 'button', onclick: () => close(undefined) }, 'キャンセル'), h('button.main', { type: 'submit' }, okText)));

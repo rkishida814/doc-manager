@@ -296,22 +296,30 @@ test('リモート MCP 連携ダイアログで接続 URL・トークン・設�
     globalThis.fetch = origFetch;
   }
 });
-test('参考資料パネルから PC ごとのフォルダパスを登録・変更・削除できる', async () => {
+test('参考資料ごとに複数 PC のファイルパスや共通フォルダパスを PC 名なしで登録・変更・削除できる', async () => {
   const answer = async (...v) => {
     await wait();
-    const f = $$('dialog input, dialog select');
+    const f = $$('dialog input, dialog select, dialog textarea');
     v.forEach((x, i) => { if (x !== null) f[i].value = x; });
     $('dialog form').dispatchEvent(new w.Event('submit', { cancelable: true, bubbles: true }));
     await wait();
   };
+  // ファイル個別のパス編集（引用符の自動除去・改行で複数 PC）
+  S.p.meta.refs.push({ id: 'rf1', name: 'figures', file: 'figures.docx', cat: null });
   hover('refs');
-  click('PC のパスを登録', $('.pop'));
-  await answer('MyMac', '/Users/ryo/whisker-paper');
+  $('.pop [aria-label="figures の名前・分類の変更"]').click();
+  await answer(null, '', '"/Users/ryo/figures.docx"\nC:\\Users\\ryo\\figures.docx');
+  assert.deepEqual(S.p.meta.refs.find((r) => r.id === 'rf1').paths, ['/Users/ryo/figures.docx', 'C:\\Users\\ryo\\figures.docx']);
+  $('.pop [aria-label="figures を一覧から削除"]').click();
+
+  // 共通フォルダパス（PC 名入力なし）
+  click('共通フォルダパス', $('.pop'));
+  await answer('"/Users/ryo/whisker-paper"');
   assert.equal(S.p.meta.refDirs.length, 1);
-  assert.deepEqual({ pc: S.p.meta.refDirs[0].pc, path: S.p.meta.refDirs[0].path }, { pc: 'MyMac', path: '/Users/ryo/whisker-paper' });
-  assert.match($('.pop').textContent, /MyMac[^]*\/Users\/ryo\/whisker-paper/);
+  assert.equal(S.p.meta.refDirs[0].path, '/Users/ryo/whisker-paper');
+  assert.equal(S.p.meta.refDirs[0].pc, undefined);
   $('.pop [aria-label="フォルダ「/Users/ryo/whisker-paper」の変更"]').click();
-  await answer('LabPC', '/Users/ryo/inbox/whisker-paper');
+  await answer('/Users/ryo/inbox/whisker-paper');
   assert.equal(S.p.meta.refDirs[0].path, '/Users/ryo/inbox/whisker-paper');
   $('.pop [aria-label="フォルダ「/Users/ryo/inbox/whisker-paper」を削除"]').click();
   assert.equal(S.p.meta.refDirs, undefined);

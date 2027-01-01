@@ -14,7 +14,7 @@ import { toDocx } from './docx-export.js';
 import { fromDocx } from './docx-import.js';
 import { Reader } from './reader.js';
 import * as files from './files.js';
-import { newId } from '../src/core/blocks.js';
+import { newId, nameOf } from '../src/core/blocks.js';
 import { repoName } from '../src/core/guide.js';
 import { RULES, dayKey, dayPoints, addDays } from '../src/core/points.js';
 
@@ -198,7 +198,7 @@ function build() {
     defs: [
       { side: -1, below: false, icon: icon(ICONS.toc), title: '目次・参考資料', items: [
         { name: 'toc', title: '目次', icon: icon(ICONS.toc), panel: tocPanel, click: () => setSide(S.side === 'toc' ? '' : 'toc') }, { name: 'refs', title: '参考資料', icon: icon(ICONS.refs), panel: refsPanel }] },
-      { side: 1, below: false, icon: icon(ICONS.save), title: '保存・版・コメント・再読み込み', items: [
+      { area: [undefined, 'side'], side: 1, below: false, icon: icon(ICONS.save), title: '保存・版・コメント・再読み込み', items: [
         { name: 'save', title: '保存・版', icon: icon(ICONS.save), panel: savePanel, foot: true }, { name: 'comment', title: 'コメント', icon: icon(ICONS.comment), panel: commentPanel, click: () => setComments(S.side !== 'comments') },
         { name: 'reload', title: '再読み込み', icon: icon(ICONS.reload), click: guard(reload) }] },
       { side: 1, below: true, icon: icon(ICONS.zoom), title: '拡大・縮小', bar: zoom.el, onopen: zoom.sync, items: [
@@ -463,17 +463,25 @@ async function openRef(r) {
 }
 
 /* ---------- 右上：保存と版 ---------- */
+// 入力途中のコメントと返信を確定する。返すのは [確定した件数, 対象の文章が無くて確定できなかった件数]
+function commitWriting() {
+  const writing = () => [...ui.side.querySelectorAll('textarea')].filter((t) => t.value.trim()), boxes = writing();
+  for (const t of boxes) { t.blur(); t.commit(); } // blur で、日本語の変換を終わらせる
+  const left = writing().length;
+  return [boxes.length - left, left];
+}
 async function save(message) {
   const { p } = S;
   if (p.saving) return;
+  const [wrote, left] = commitWriting(), more = `${wrote ? `　入力途中のコメント ${wrote} 件も確定` : ''}${left ? `　対象の文章が削除されたコメント ${left} 件は未保存（入力欄に残存）` : ''}`;
   ui.status.textContent = '保存しています…';
   ui.saving.hidden = false;
   const old = new Map(p.meta.docs.map((d) => [d.id, p.baseText(d.id)]));
   try {
     const r = await p.save(message);
     if (S.p !== p || !r) return;
-    if (r.none) toast('前回の保存からの変更なし');
-    else toast(`保存完了${r.gained ? `　+${r.gained} pt` : ''}${r.conflicts ? `　同じ段落の同時編集：${r.conflicts} か所。コメントを確認してください` : ''}`, r.conflicts ? 9000 : 4000);
+    if (r.none) toast(`前回の保存からの変更なし${more}`, left ? 9000 : undefined);
+    else toast(`保存完了${more}${r.gained ? `　+${r.gained} pt` : ''}${r.conflicts ? `　同じ段落の同時編集：${r.conflicts} か所。コメントを確認してください` : ''}`, r.conflicts || left ? 9000 : 4000);
     S.log = null;
     old.forEach((t, id) => { if (t && t !== p.baseText(id)) S.prior.set(id, t); }); // 保存しても、差分の印は消さない
     if (!S.hist) applyDiff();
@@ -770,22 +778,24 @@ function newComment() {
   if (from === to) { toast('コメントの対象となる文字を選択してください'); return; }
   hideTools();
   setComments(true);
-  const e = ed(), doc = S.cur, snap = e.doc, box = h('textarea', { rows: 3, placeholder: keys('コメント（⌘Enter で確定）'), onkeydown: (k) => { if (k.key === 'Enter' && (k.metaKey || k.ctrlKey)) add(); } });
+  const e = ed(), doc = S.cur, at = e.track(from, to), quote = e.doc.textBetween(from, to, ' ').slice(0, 60), box = h('textarea', { rows: 3, placeholder: keys('コメント（⌘Enter で確定）'), onkeydown: (k) => { if (k.key === 'Enter' && (k.metaKey || k.ctrlKey)) add(); } });
   const add = () => {
     const text = box.value.trim();
     if (!text) return;
-    if (e.doc !== snap) { toast('本文が変わったので、もう一度選び直してください'); return; }
+    if (at.from === at.to) { toast('コメントの対象の文章が削除されています。もう一度選び直してください'); return; }
     const id = newId('c');
     S.p.comments.get(doc).push({ id, author: S.me.login, at: new Date().toISOString(), text, replies: [] });
-    e.addMark('comment', id, from, to);
+    e.addMark('comment', id, at.from, at.to);
     S.p.count('comments', 1);
     box.blur();
-    card.remove();
+    close();
     drawComments();
     status();
   };
-  const card = h('div.thread.cur', { class: 'new' }, h('div.who', {}, `「${snap.textBetween(from, to, ' ').slice(0, 60)}」`), box,
-    h('div.actions', {}, h('button', { onclick: () => { card.remove(); drawComments(); } }, 'キャンセル'), h('button.main', { onclick: add }, '追加')));
+  box.commit = add;
+  const close = () => { e.tracked.delete(at); card.remove(); };
+  const card = h('div.thread.cur', { class: 'new' }, h('div.who', {}, `「${quote}」`), box,
+    h('div.actions', {}, h('button', { onclick: () => { close(); drawComments(); } }, 'キャンセル'), h('button.main', { onclick: add }, '追加')));
   ui.side.prepend(card);
   box.focus();
 }
@@ -805,27 +815,34 @@ function unfold(id, on = !unfolded.has(id)) {
 }
 // 過去のコメント：新しい方から n 件だけを出す。返すのは [ボタンの行, 過去のコメントの欄]
 function pastOf(c, items) {
-  const older = h('button.plain', { onclick: () => set(n + 1) }), close = h('button.plain', { onclick: () => set(0) }, '閉じる');
-  const nav = h('div.older', {}, older, close), list = h('div.past', {}, items);
+  const older = h('button.plain', { onclick: () => set(n + 1) }), every = h('button.plain', { onclick: () => set(items.length) }, 'すべて表示'), close = h('button.plain', { onclick: () => set(0) }, '閉じる');
+  const nav = h('div.older', {}, older, every, close), list = h('div.past', {}, items);
   let n;
   const set = (k) => {
     n = Math.min(k, items.length);
     back.set(c.id, n);
     items.forEach((e, i) => { e.hidden = i < items.length - n; });
     list.hidden = close.hidden = !n;
-    older.disabled = n === items.length;
-    older.textContent = older.disabled ? '最初のコメントまで表示中' : `↑ 1つ前のコメント（残り ${items.length - n} 件）`;
+    older.disabled = every.hidden = n === items.length;
+    older.textContent = older.disabled ? '最初のコメントまで表示中' : `↑ 1つ前（残り ${items.length - n} 件）`;
   };
   set(back.get(c.id) || 0);
   return [nav, list];
+}
+// 投稿者の色。自分は青、ほかは、プロジェクトに初めて書いた順に割り当てる（どのスレッドでも同じ色）
+const HUES = [28, 150, 275, 340, 185, 50, 100, 310];
+function huesOf() {
+  const all = [...S.p.comments.values()].flatMap((l) => l.flatMap((c) => [c, ...(c.replies || [])])).sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
+  const names = [...new Set(all.map((m) => m.author))].filter((n) => n !== S.me.login);
+  return (m) => `--hue:${m.author === S.me.login ? 215 : HUES[names.indexOf(m.author) % HUES.length]}`;
 }
 function drawComments() {
   if (S.p && S.cur) markStyle();
   // 書きかけのコメントや返信があるときは、描き直さない
   if (S.side !== 'comments' || !S.cur || !ed() || S.hist || [...ui.side.querySelectorAll('textarea')].some((t) => t.value || t === document.activeElement || t.closest('.new'))) return;
-  const doc = S.cur, list = threads(), top = ui.box.scrollTop;
+  const doc = S.cur, list = threads(), top = ui.box.scrollTop, hue = huesOf();
   const done = () => { S.p.draftSoon(); status(); drawComments(); };
-  const say = (m) => h('div.say', {}, h('div.who', {}, `${m.author}　${when(m.at)}`), h('div.body', {}, m.text));
+  const say = (m) => h('div.say', { style: hue(m) }, h('div.who', {}, h('b', {}, nameOf(m)), `　${when(m.at)}`), h('div.body', {}, m.text));
   const card = ({ c, no, gone }) => {
     const box = h('textarea', { rows: 1, placeholder: keys('返信（⌘Enter で確定）'), onkeydown: (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) reply(); } });
     const reply = () => {
@@ -837,15 +854,16 @@ function drawComments() {
       box.blur();
       done();
     };
+    box.commit = reply;
     const mine = c.author === S.me.login || c.author === 'doc-manager', all = [c, ...(c.replies || [])], [nav, past] = all.length > 1 ? pastOf(c, all.slice(0, -1).map(say)) : [], name = h('span.t-no', {}, no);
     const cls = [c.resolved && 'done', c.id === S.com && 'cur', unfolded.has(c.id) && 'open-done'].filter(Boolean).join(' ');
     return h('div.thread', { class: cls, id: `t-${c.id}`, onclick: (e) => { if (!e.target.closest('button,textarea')) goComment(c.id, true); } },
       c.resolved ? h('button.plain.fold', { 'aria-expanded': String(unfolded.has(c.id)), onclick: () => unfold(c.id) }, name, h('span', {}, `解決済み　${c.text}`))
-        : h('div.t-head', {}, name, nav || h('span.who', {}, `${c.author}　${when(c.at)}`)),
+        : h('div.t-head', {}, name, nav || h('span.who', { style: hue(c) }, h('b', {}, nameOf(c)), `　${when(c.at)}`)),
       h('div.t-main', {},
         gone && h('div.who', {}, `（${gone}）`),
         c.resolved && nav, past,
-        past || c.resolved ? say(all.at(-1)) : h('div.body', {}, c.text), box,
+        past || c.resolved ? say(all.at(-1)) : h('div.say', { style: hue(c) }, h('div.body', {}, c.text)), box,
         h('div.row', {}, h('button.plain', { onclick: reply }, '返信'), h('button.plain', { onclick: () => { c.resolved = !c.resolved; unfolded.delete(c.id); done(); } }, c.resolved ? '未解決に戻す' : '解決済み'),
           mine && h('button.plain', { onclick: () => { S.p.comments.set(doc, S.p.comments.get(doc).filter((x) => x !== c)); ed().removeMark('comment', c.id); done(); } }, '削除'))));
   };
@@ -890,7 +908,7 @@ function commentPanel(box) {
   const step = (x, text) => h('button', { disabled: !x, onclick: () => go(x) }, text);
   if (!list.length) return h('p.note', {}, all.length ? '未解決のコメントなし' : 'コメントなし');
   return [h('div.comnav', {}, step(prev, '↑ 前へ'), h('span', {}, `${k < 0 ? '–' : k + 1} / ${list.length}`), step(next, '↓ 次へ')),
-    ...list.map((x) => { const m = [x.c, ...(x.c.replies || [])].at(-1); return h('button.item.comrow', { class: x.no === no ? 'on' : '', onclick: () => go(x) }, h('span.t-no', {}, x.no), h('span', {}, m.text, h('small', {}, `${m.author}　${when(m.at)}`))); })];
+    ...list.map((x) => { const m = [x.c, ...(x.c.replies || [])].at(-1); return h('button.item.comrow', { class: x.no === no ? 'on' : '', onclick: () => go(x) }, h('span.t-no', {}, x.no), h('span', {}, m.text, h('small', {}, `${nameOf(m)}　${when(m.at)}`))); })];
 }
 // パネルの左端。左右のドラッグで幅を変える（目次も同じ幅）。ダブルクリックで元の幅
 const SIDE = 320;

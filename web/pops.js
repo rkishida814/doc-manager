@@ -10,7 +10,7 @@ const FIRST = 200, SWITCH = 80; // ボタンに乗せてからパネルを出す
 const GAP = 14, SIZE = 28;
 
 // host: アイコンを置く要素、areas(): 出してよい範囲 [{ el, name?, skip: この上では出さない要素 }]、avoid(): 重ねない要素、
-// defs: [{ area?: 出す範囲の name, icon, title, side: -1 左 | 1 右, below, bar?: 要素（アイコンの隣に開く。そのときボタンは、アイコンの下に縦に並ぶ）, onopen?, items: [{ name, title, icon, panel?(box), foot?, click? }] }]
+// defs: [{ area?: 出す範囲の name（複数なら配列。無名の範囲は undefined）, icon, title, side: -1 左 | 1 右, below, bar?: 要素（アイコンの隣に開く。そのときボタンは、アイコンの下に縦に並ぶ）, onopen?, items: [{ name, title, icon, panel?(box), foot?, click? }] }]
 // foot: 後から中身が伸びるパネル。上向きに開くとき（box.up）は、ボタンを下端に、伸びる部分をその上に並べる
 export function createPops(host, { areas, avoid, defs }) {
   const off = new window.AbortController(), on = (t, k, f, o) => t.addEventListener(k, f, { signal: off.signal, ...o });
@@ -127,7 +127,7 @@ export function createPops(host, { areas, avoid, defs }) {
     taken.push({ left: X - 4, right: X + 4, top: Y - 4, bottom: Y + 4 });
     const hit = (b) => taken.some((r) => b.left < r.right && r.left < b.right && b.top < r.bottom && r.top < b.bottom);
     for (const p of pops) {
-      if (p.d.area !== a.name) continue;
+      if (![p.d.area].flat().includes(a.name)) continue;
       const tops = [Y - GAP - SIZE, Y - SIZE / 2, Y + GAP], { side } = p.d;
       if (p.d.below) tops.reverse();
       const spots = [0, 1, 2, 3].flatMap((n) => [[side, n], [-side, n]]).flatMap(([sd, n]) => {

@@ -136,6 +136,8 @@ test('コメントの番号・順次移動・折りたたみ・欄の幅', () =>
   A.setSide(''); A.setSide('comments'); assert.deepEqual(seen(), all.slice(1));
   click('残り 1 件', $('#t-n1')); assert.deepEqual(seen(), all); assert.ok($('#t-n1 .older button').disabled);
   click('閉じる', $('#t-n1')); assert.deepEqual(seen(), all.slice(2));
+  click('すべて表示', $('#t-n1')); assert.deepEqual(seen(), all); click('閉じる', $('#t-n1')); assert.deepEqual(seen(), all.slice(2));
+  const hue = $$('#t-n1 .say').map((x) => x.style.cssText); assert.notEqual(hue[0], hue[1]); assert.equal(hue[1], hue[2]);
   click('解決済み', $('#t-n2')); assert.ok($('#t-n2.open-done'));
   hover('comment'); const at = () => $('.comnav span').textContent, cur = () => $('.thread.cur')?.id;
   assert.equal(at(), '– / 2'); click('次へ', $('.comnav')); assert.equal(cur(), 't-n1'); click('次へ', $('.comnav')); assert.equal(cur(), 't-n3'); assert.equal(at(), '2 / 2');

@@ -88,6 +88,7 @@ export class Editor {
         const before = this.view.state;
         this.view.updateState(before.apply(tr));
         if (tr.docChanged) markAnchors(this.view);
+        if (tr.docChanged) for (const r of this.tracked) { r.from = tr.mapping.map(r.from, 1); r.to = Math.max(r.from, tr.mapping.map(r.to, -1)); }
         if (tr.docChanged) { this.renumber(); host.onChange?.(this); }
         if (tr.docChanged || !before.selection.eq(this.view.state.selection)) host.onSelect?.(this);
       },
@@ -95,6 +96,8 @@ export class Editor {
     this.renumber(true);
   }
   get doc() { return this.view.state.doc; }
+  tracked = new Set(); // 本文が変わっても追いかける範囲（書いている途中のコメントの対象）
+  track(from, to) { const r = { from, to }; this.tracked.add(r); return r; }
 
   citeView(node) {
     const dom = document.createElement('cite');

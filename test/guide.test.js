@@ -22,13 +22,14 @@ test('説明ファイルは、無いものと自動で入れたものだけを�
   assert.deepEqual(names({ ...done, 'AGENTS.md': old, 'README.md': '# paper-1\ndoc-manager project' }), ['AGENTS.md', 'README.md']);
   assert.deepEqual(names({ 'AGENTS.md': `${old}- 自分で足した決まり\n`, 'CLAUDE.md': '自分用', 'README.md': '# paper-1\n自分の説明' }), []);
 });
+const withModel = (a) => (/^(comment|reply)$/.test(a[0]) && !a.includes('--model') ? [...a, '--model', 'M'] : a[0] === 'raw' ? a.slice(1) : a);
 test('コメントの対象は、書式の切れ目をまたいでもよい', () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'dm-'));
   try {
     mkdirSync(path.join(dir, 'docs'));
     writeFileSync(path.join(dir, 'project.json'), JSON.stringify({ title: 'T', docs: [{ id: 'm', title: 'M' }] }));
     writeFileSync(path.join(dir, 'docs/m.html'), '<p id="x">Student’s <i>t</i>-test, <i>p</i> &lt; 0.05.</p>\n');
-    const doc = (...a) => execFileSync(process.execPath, [path.resolve('bin/doc.js'), ...a], { cwd: dir, encoding: 'utf8', env: { ...process.env, HOME: dir, USERPROFILE: dir } });
+    const doc = (...a) => execFileSync(process.execPath, [path.resolve('bin/doc.js'), ...withModel(a)], { cwd: dir, encoding: 'utf8', env: { ...process.env, HOME: dir, USERPROFILE: dir } });
     doc('comment', 'x', "Student's t-test", 'A'); doc('comment', 'x', 'p < 0.05', 'B');
     const text = readFileSync(path.join(dir, 'docs/m.html'), 'utf8');
     assert.equal(text.replace(/<\/?span[^>]*>/g, ''), '<p id="x">Student’s <i>t</i>-test, <i>p</i> &lt; 0.05.</p>\n');
@@ -43,7 +44,7 @@ test('コメントは最新だけを出し、必要な分だけさかのぼる',
     writeFileSync(path.join(dir, 'docs/m.html'), '<h1 id="h1">A</h1>\n<p id="x"><span data-c="c1">One</span>.</p>\n<h1 id="h2">B</h1>\n<p id="y"><span data-c="c2">Two</span> <span data-c="c3">Three</span>.</p>\n');
     const at = '2027-01-01T00:00:00Z', say = (id, text) => ({ id, author: 'A', at, text });
     writeFileSync(path.join(dir, 'comments/m.json'), JSON.stringify([{ ...say('c1', '最初'), replies: [say('r1', '途中'), say('r2', `最新${'あ'.repeat(200)}終わり`)] }, { ...say('c2', '別件'), replies: [] }, { ...say('c3', '済み'), resolved: true, replies: [] }]));
-    const doc = (...a) => { const r = spawnSync(process.execPath, [path.resolve('bin/doc.js'), ...a], { cwd: dir, encoding: 'utf8', env: { ...process.env, HOME: dir, USERPROFILE: dir } }); return r.stdout + r.stderr; };
+    const doc = (...a) => { const r = spawnSync(process.execPath, [path.resolve('bin/doc.js'), ...withModel(a)], { cwd: dir, encoding: 'utf8', env: { ...process.env, HOME: dir, USERPROFILE: dir } }); return r.stdout + r.stderr; };
     const has = (out, yes, no) => { for (const s of yes) assert.ok(out.includes(s), `${s} がない：${out}`); for (const s of no) assert.ok(!out.includes(s), `${s} がある：${out}`); };
     has(doc('comments'), ['3/3 A：最新', '全 205 字', '別件'], ['最初', '途中', '終わり', '済み']);
     has(doc('comments', 'h1'), ['(c1)'], ['(c2)']);
@@ -68,7 +69,7 @@ test('コメントは最新だけを出し、必要な分だけさかのぼる',
 });
 test('フォルダの外でも、同じコマンドで使える', () => {
   const home = mkdtempSync(path.join(tmpdir(), 'dm-')), env = { ...process.env, HOME: home, USERPROFILE: home };
-  const doc = (cwd, ...a) => { const r = spawnSync(process.execPath, [path.resolve('bin/doc.js'), ...a], { cwd, encoding: 'utf8', env }); return r.stdout + r.stderr; };
+  const doc = (cwd, ...a) => { const r = spawnSync(process.execPath, [path.resolve('bin/doc.js'), ...withModel(a)], { cwd, encoding: 'utf8', env }); return r.stdout + r.stderr; };
   try {
     const [a, b] = ['a', 'b'].map((n) => {
       const d = path.join(home, n);
@@ -98,18 +99,37 @@ test('AI の投稿者名は、会話ごとに番号が分かれる', () => {
     writeFileSync(path.join(dir, 'docs/m.html'), '<p id="x">One.</p>\n');
     writeFileSync(path.join(dir, 'docs/n.html'), '<p id="y">Two.</p>\n');
     writeFileSync(path.join(dir, 'comments/m.json'), JSON.stringify([{ id: 'c1', author: 'AI', at: '', text: '以前の投稿', replies: [] }]));
-    const as = (env) => (...a) => { const r = spawnSync(process.execPath, [path.resolve('bin/doc.js'), ...a], { cwd: dir, encoding: 'utf8', env: { ...process.env, CLAUDE_CODE_SESSION_ID: '', HOME: dir, USERPROFILE: dir, ...env } }); return r.stdout + r.stderr; };
+    const as = (env) => (...a) => { const r = spawnSync(process.execPath, [path.resolve('bin/doc.js'), ...withModel(a)], { cwd: dir, encoding: 'utf8', env: { ...process.env, CLAUDE_CODE_SESSION_ID: '', HOME: dir, USERPROFILE: dir, ...env } }); return r.stdout + r.stderr; };
     const a = as({ CLAUDE_CODE_SESSION_ID: 'sess-a' }), b = as({ CODEX_THREAD_ID: 'sess-b' }), c = as({});
-    assert.match(a('comment', 'x', 'One', 'A'), /AI #1）/);
-    assert.match(b('comment', 'y', 'Two', 'い'.repeat(150)), /AI #2）/); // 別の文書でも番号は通し
-    assert.match(a('reply', 'c1', 'い'.repeat(150)), /AI #1）/);
-    assert.match(b('reply', 'c1', 'い'.repeat(150)), /AI #2）/); // 字数の合計は、会話ごと
+    assert.match(a('comment', 'x', 'One', 'A'), /AI #1（M）/);
+    assert.match(b('comment', 'y', 'Two', 'い'.repeat(150)), /AI #2（M）/); // 別の文書でも番号は通し
+    assert.match(a('reply', 'c1', 'い'.repeat(150)), /AI #1（M）/);
+    assert.match(b('reply', 'c1', 'い'.repeat(150)), /AI #2（M）/); // 字数の合計は、会話ごと
     assert.match(b('reply', 'c1', 'い'.repeat(150)), /投稿していません/);
     assert.match(c('reply', 'c1', 'C'), /投稿していません[^]*--as new/);
     assert.match(c('reply', 'c1', 'C', '--as', '2'), /使えません/); // ほかの会話の番号
     assert.match(c('reply', 'c1', 'C', '--as', 'new'), /AI #3[^]*--as 3/);
-    assert.match(c('reply', 'c1', 'D', '--as', '3', '--max', '300'), /AI #3）/);
-    assert.match(a('thread', 'c1', 'all'), /1\/5 AI（[^]*2\/5 AI #1（この会話）[^]*3\/5 AI #2（[^]*5\/5 AI #3/);
+    assert.match(c('reply', 'c1', 'D', '--as', '3', '--max', '300'), /AI #3（M）/);
+    assert.match(a('thread', 'c1', 'all'), /1\/5 AI（[^]*2\/5 AI #1（M）（この会話）[^]*3\/5 AI #2（[^]*5\/5 AI #3/);
     assert.ok(!readFileSync(path.join(dir, 'comments/m.json'), 'utf8').includes('sess-a'));
+  } finally { rmSync(dir, { recursive: true }); }
+});
+test('AI の投稿に、モデル名が付く', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'dm-'));
+  try {
+    mkdirSync(path.join(dir, 'docs'));
+    writeFileSync(path.join(dir, 'project.json'), JSON.stringify({ title: 'T', docs: [{ id: 'm', title: 'M' }] }));
+    writeFileSync(path.join(dir, 'docs/m.html'), '<p id="x">One two.</p>\n');
+    const as = (id) => (...a) => { const r = spawnSync(process.execPath, [path.resolve('bin/doc.js'), ...a], { cwd: dir, encoding: 'utf8', env: { ...process.env, CLAUDE_CODE_SESSION_ID: id, HOME: dir, USERPROFILE: dir } }); return r.stdout + r.stderr; };
+    const a = as('a'), c = as('');
+    assert.match(a('comment', 'x', 'One', 'A'), /投稿していません[^]*--model/);
+    assert.match(a('comment', 'x', 'One', 'A', '--model', 'Claude Opus 5.6'), /AI #1（Claude Opus 5\.6）/);
+    assert.match(a('comment', 'x', 'two', 'B'), /AI #1（Claude Opus 5\.6）/);
+    const [{ id }] = JSON.parse(readFileSync(path.join(dir, 'comments/m.json'), 'utf8'));
+    assert.match(c('reply', id, 'C', '--as', 'new'), /投稿していません[^]*--model/);
+    assert.match(c('reply', id, 'C', '--as', 'new', '--model', 'Qwen3 32B Q4_K_M'), /AI #2（Qwen3 32B Q4_K_M）/);
+    assert.match(c('reply', id, 'D', '--as', '2'), /AI #2（Qwen3 32B Q4_K_M）/);
+    assert.match(a('reply', id, 'E', '--model', '不明'), /AI #1（モデル不明）/);
+    assert.match(a('comments'), /AI #1（モデル不明）（この会話）：E/);
   } finally { rmSync(dir, { recursive: true }); }
 });

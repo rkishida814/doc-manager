@@ -108,3 +108,5 @@ function similar(a, b) {
 // 1 行に 1 件の JSON。Git の差分と統合が件ごとになる
 export const toLines = (list) => (list.length ? `[\n${list.map((x) => JSON.stringify(x)).join(',\n')}\n]\n` : '[]\n');
 export const parseJSON = (text, fallback) => (text && text.trim() ? JSON.parse(text) : fallback);
+// 投稿者の表示名。AI の投稿には、モデル名を添える
+export const nameOf = (m) => (m.model ? `${m.author}（${m.model}）` : m.author);

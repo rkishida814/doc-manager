@@ -1,6 +1,6 @@
 // 原稿 → Word。見出し・文字の書式・表・コメント（返信つき）・Mendeley Cite の引用を書き出す
 import { citeOrder } from './editor.js';
-import { DEFAULT_LEVELS } from '../src/core/blocks.js';
+import { DEFAULT_LEVELS, nameOf } from '../src/core/blocks.js';
 import { CELL, styleOf, eachFormat, levelStyle, diffFmt, ownOf } from './format.js';
 import { citeText, refText, DEFAULT_STYLE } from './cite.js';
 
@@ -136,7 +136,7 @@ export function docxParts(doc, { style: given, levels = DEFAULT_LEVELS, library,
     const pid = (k) => (0x10000000 + k).toString(16).toUpperCase();
     files['word/comments.xml'] = `${X}<w:comments ${NS}>${list.map((c, k) => {
       const ls = String(c.text).split('\n');
-      return `<w:comment w:id="${k}" w:author="${esc(c.author)}" w:date="${esc(String(c.at).replace(/\.\d+/, ''))}" w:initials="${esc(String(c.author).slice(0, 2))}">${ls.map((l, q) => `<w:p${q === ls.length - 1 ? ` w14:paraId="${pid(k)}"` : ''}><w:pPr>${PLAIN}</w:pPr><w:r><w:t xml:space="preserve">${esc(l)}</w:t></w:r></w:p>`).join('')}</w:comment>`;
+      return `<w:comment w:id="${k}" w:author="${esc(nameOf(c))}" w:date="${esc(String(c.at).replace(/\.\d+/, ''))}" w:initials="${esc(String(c.author).slice(0, 2))}">${ls.map((l, q) => `<w:p${q === ls.length - 1 ? ` w14:paraId="${pid(k)}"` : ''}><w:pPr>${PLAIN}</w:pPr><w:r><w:t xml:space="preserve">${esc(l)}</w:t></w:r></w:p>`).join('')}</w:comment>`;
     }).join('')}</w:comments>`;
     files['word/commentsExtended.xml'] = `${X}<w15:commentsEx ${NS}>${list.map((c, k) => `<w15:commentEx w15:paraId="${pid(k)}"${c.parent !== null ? ` w15:paraIdParent="${pid(c.parent)}"` : ''} w15:done="${c.done ? 1 : 0}"/>`).join('')}</w15:commentsEx>`;
     rels.push(['rIdC', `${RT}/comments`, 'comments.xml'], ['rIdE', 'http://schemas.microsoft.com/office/2011/relationships/commentsExtended', 'commentsExtended.xml']);

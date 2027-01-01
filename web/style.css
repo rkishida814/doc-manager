@@ -185,7 +185,8 @@ dialog:has(.levels) { width: min(720px, 94vw); }
 .t-head { display: flex; align-items: center; gap: 7px; } .t-main { display: grid; gap: 6px; } .t-head + .t-main { margin-top: 4px; }
 .fold { display: flex; align-items: center; gap: 7px; width: 100%; min-width: 0; padding: 2px 4px; text-align: left; font-size: 12px; color: var(--muted); } .fold > span:not(.t-no) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .fold::after { content: "▸"; } .fold[aria-expanded=true]::after { content: "▾"; }
 .thread.done:not(.open-done) > .t-main { display: none; } .thread.open-done > .t-main { padding: 6px 4px 4px; }
-.past { border-left: 2px solid var(--line); padding-left: 9px; display: grid; gap: 8px; } .past[hidden], .past > [hidden], .older > [hidden] { display: none; }
+.say { border-left: 3px solid hsl(var(--hue) 60% 52%); background: hsl(var(--hue) 75% 96.5%); border-radius: 0 6px 6px 0; padding: 5px 8px; } .thread .who b { color: hsl(var(--hue) 65% 32%); }
+.past { display: grid; gap: 6px; } .past[hidden], .past > [hidden], .older > [hidden] { display: none; }
 .older { display: flex; flex: 1; min-width: 0; justify-content: space-between; gap: 6px; } .older button { padding: 2px 4px; font-size: 12px; color: var(--muted); }
 .comnav { display: flex; align-items: center; justify-content: space-between; position: sticky; top: -12px; z-index: 1; margin: -12px -12px 6px; padding: 10px 12px; background: #fff; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; }
 .comrow { display: flex; gap: 8px; align-items: flex-start; } .comrow > span:last-child { flex: 1; min-width: 0; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }

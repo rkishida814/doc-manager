@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import path from 'node:path';
-import { splitBlocks, joinBlocks, plainOf, newId, toLines, parseJSON, levelsOf, levelOfBlock, tagOfLevel, depthOf, unescapeHTML } from '../src/core/blocks.js';
+import { splitBlocks, joinBlocks, plainOf, newId, toLines, parseJSON, levelsOf, levelOfBlock, tagOfLevel, depthOf, unescapeHTML, nameOf } from '../src/core/blocks.js';
 import { unitsOf } from '../src/core/text.js';
 import { guideFiles, RUN, LIMIT } from '../src/core/guide.js';
 import { addDays, dayKey } from '../src/core/points.js';
@@ -30,6 +30,7 @@ const USAGE = `doc は「${RUN}」の略
   doc reply <コメントの id> "<返信>"
                                           どちらも 1 件 ${LIMIT} 字まで（半角は 0.5 字）。ユーザーが認めたときだけ、末尾に --max <字数>
                                           投稿者名（AI #1、AI #2…）は会話ごとに自動で付く。番号を求められたときだけ、末尾に --as <番号 | new>
+                                          会話の初回は、末尾に --model "<モデル名>"（ローカルのモデルなら量子化も。例："Qwen3 32B Q4_K_M"）
   doc save                                commit と push（変更の内容は自動で記録）。フォルダの外では、変更のあるプロジェクトが対象
 
 フォルダを指定するときは、末尾に -C <フォルダ>`;
@@ -61,7 +62,7 @@ async function login() {
 // git の認証が未設定でも、gh があればそのログインを使う
 const AUTH = quiet('gh', ['--version']) ? ['-c', 'credential.https://github.com.helper=!gh auth git-credential'] : [];
 let [cmd, ...args] = process.argv.slice(2);
-const into = args.at(-2) === '-C' ? args.splice(-2)[1] : '';
+const c = args.indexOf('-C'), into = c >= 0 && c < args.length - 1 ? args.splice(c, 2)[1] : ''; // ほかの指定より前でも後ろでもよい
 if (into) try { process.chdir(into); } catch { fail(`フォルダがありません：${into}`); }
 
 // 使ったプロジェクトのフォルダを、新しい順に覚える。コマンドにフォルダ名を書かずに済むので、会話や原稿が変わっても同じコマンドになる
@@ -195,20 +196,29 @@ function cut(s) {
 const SESSION = ['CLAUDE_CODE_SESSION_ID', 'CODEX_THREAD_ID', ...Object.keys(process.env).filter((k) => /^(CLAUDE|CODEX|GEMINI|ANTIGRAVITY|CURSOR|COPILOT|WINDSURF)\w*_(SESSION|THREAD|CONVERSATION)_ID$/.test(k)).sort()].map((k) => process.env[k]).find(Boolean);
 const BY = SESSION && createHash('sha256').update(SESSION).digest('hex').slice(0, 10);
 const posts = () => docs.flatMap((d) => comments(d).flatMap(talk));
-const noOf = (m) => Number(/^AI #(\d+)$/.exec(m.author)?.[1] || 0);
-const whoIs = (m) => `${m.author}${BY && m.by === BY ? '（この会話）' : ''}`;
+const noOf = (m) => Number(/^AI #(\d+)(?:（|$)/.exec(m.author)?.[1] || 0);
+const whoIs = (m) => `${nameOf(m)}${BY && m.by === BY ? '（この会話）' : ''}`;
 function takeMe() {
-  const i = args.indexOf('--as'), want = i < 0 ? '' : args.splice(i, 2)[1] || '?', all = posts(), next = Math.max(0, ...all.map(noOf)) + 1;
-  if (BY) return { author: all.find((m) => m.by === BY && noOf(m))?.author || `AI #${next}`, by: BY };
-  if (want === 'new') return { author: `AI #${next}`, fresh: next };
-  const no = Number(want.replace(/^#/, ''));
-  if (no && all.some((m) => noOf(m) === no && !m.by)) return { author: `AI #${no}` };
+  const opt = (k) => { const i = args.indexOf(k); return i < 0 ? '' : args.splice(i, 2)[1]?.trim() || '?'; };
+  const want = opt('--as'), said = opt('--model'), all = posts(), next = Math.max(0, ...all.map(noOf)) + 1, no = Number(want.replace(/^#/, ''));
+  const me = BY ? { author: all.find((m) => m.by === BY && noOf(m))?.author || `AI #${next}`, by: BY }
+    : want === 'new' ? { author: `AI #${next}`, fresh: next }
+      : no && all.some((m) => noOf(m) === no && !m.by) ? { author: `AI #${no}` } : null;
+  if (me) {
+    if (said === '?' || said.startsWith('--') || said.length > 60 || /[\r\n]/.test(said)) fail('投稿していません。--model には、モデル名を 60 文字以内で指定してください');
+    // 2 回目からは、同じ会話の直前の投稿と同じモデル名
+    me.model = said === '不明' ? 'モデル不明' : said || (me.fresh ? '' : all.filter((m) => m.author === me.author && m.by === me.by && m.model).sort((a, b) => (a.at < b.at ? 1 : -1))[0]?.model);
+    if (me.model) return me;
+    fail(`投稿していません。この会話で初めての投稿には、末尾にモデル名を付けて、もう一度実行してください（以後は自動で付く）。
+  --model "<モデル名>"　例："Claude Opus 5.6"。ローカルのモデルなら量子化も："Qwen3 32B Q4_K_M"
+推測で書かないでください。分からなければ --model 不明`);
+  }
   return fail(`投稿していません。${want ? `「--as ${want}」は使えません。` : ''}どの会話からの投稿かを区別するため、末尾に番号を付けて、もう一度実行してください。
-  この会話で初めての投稿：--as new（番号が決まり、表示される）
+  この会話で初めての投稿：--as new --model "<モデル名>"（番号が決まり、表示される。ローカルのモデルなら量子化も書く。分からなければ 不明）
   2 回目から：--as <この会話で表示された番号>
 ほかの会話の番号は使わないでください。`);
 }
-const told = (me) => `（投稿者名：${me.author}${me.fresh ? `。この会話の次の投稿からは、末尾に --as ${me.fresh} を付けてください` : ''}）`;
+const told = (me) => `（投稿者名：${nameOf(me)}${me.fresh ? `。この会話の次の投稿からは、末尾に --as ${me.fresh} を付けてください` : ''}）`;
 // 長いコメントを止める。返信を分けて書いても、直前に同じ会話が続けて書いた分（10 分以内）は合計で数える
 function checkSize(text, max, me, before = []) {
   const k = before.findLastIndex((m) => m.author !== me.author || Date.now() - Date.parse(m.at) > 6e5), run = before.slice(k + 1).reduce((n, m) => n + size(m.text), 0), n = size(text) + run;
@@ -302,7 +312,7 @@ const run = {
     if (!val) fail('対象の語句が、この段落の中に見つかりません。本文にあるとおりに書いてください（引用番号は含めない）');
     d.blocks[i].val = val;
     write(d);
-    saveComments(d, [...comments(d), { id: cid, author: me.author, by: me.by, at: new Date().toISOString(), text, replies: [] }]);
+    saveComments(d, [...comments(d), { id: cid, author: me.author, by: me.by, model: me.model, at: new Date().toISOString(), text, replies: [] }]);
     console.log(`コメント追加：(${cid})${told(me)}`);
   },
   reply() {
@@ -312,7 +322,7 @@ const run = {
       const list = comments(d), c = list.find((x) => x.id === cid);
       if (!c) continue;
       checkSize(text, max, me, talk(c));
-      (c.replies ||= []).push({ id: newId('c'), author: me.author, by: me.by, at: new Date().toISOString(), text });
+      (c.replies ||= []).push({ id: newId('c'), author: me.author, by: me.by, model: me.model, at: new Date().toISOString(), text });
       saveComments(d, list);
       console.log(`返信追加${told(me)}`);
       return;

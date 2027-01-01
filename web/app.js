@@ -773,6 +773,11 @@ function setSide(name) {
   drawToc(true);
 }
 const setComments = (on) => setSide(on ? 'comments' : '');
+// 入力欄の高さの自動調整。CSS の field-sizing が使えないブラウザ用
+if (!window.CSS?.supports?.('field-sizing', 'content')) document.addEventListener('input', (e) => {
+  const t = e.target;
+  if (t.matches?.('.thread textarea')) { t.style.height = 'auto'; t.style.height = `${t.scrollHeight + 2}px`; }
+});
 function newComment() {
   const { from, to } = ed().view.state.selection;
   if (from === to) { toast('コメントの対象となる文字を選択してください'); return; }

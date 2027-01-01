@@ -15,6 +15,8 @@ button.plain { border-color: transparent; background: none; padding: 3px 6px; }
 :focus-visible { outline: 2px solid #2563eb; outline-offset: 1px; }
 input[type=text], select, textarea { border: 1px solid var(--line); border-radius: 5px; padding: 5px 8px; background: #fff; }
 textarea { width: 100%; resize: vertical; }
+/* コメントと返信の入力欄は、記載量に応じて広がる（長すぎるときだけ、中でスクロール） */
+.thread textarea { display: block; field-sizing: content; line-height: 1.6; min-height: calc(1.6em + 12px); max-height: 60vh; } .thread.new textarea { min-height: calc(4.8em + 12px); }
 small, .note { color: var(--muted); font-size: 12px; line-height: 1.6; }
 #toast { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); background: #222; color: #fff; padding: 9px 16px; border-radius: 8px; opacity: 0; pointer-events: none; transition: opacity .2s; z-index: 100; max-width: 80vw; }
 #toast.on { opacity: 1; }

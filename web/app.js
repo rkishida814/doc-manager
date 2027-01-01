@@ -1065,7 +1065,7 @@ async function importWord() {
   restyle();
   changed();
   if (r.guessed) { setSide('toc'); toast(`Word に見出しスタイルがないため、番号と太字から見出しを ${r.guessed} か所設定。右側の目次で変更可能`, 9000); }
-  if (r.notes.length) dialog('読み込み対象外の要素', (close) => [h('ul', {}, r.notes.map((n) => h('li', {}, n))), h('p.note', {}, '元の Word ファイルに変更なし。図は参考資料として登録可能。'), h('div.actions', {}, h('button.main', { onclick: () => close() }, '閉じる'))]);
+  if (r.notes.length) dialog('元の Word と異なる箇所', (close) => [h('ul', {}, r.notes.map((n) => h('li', {}, n))), h('p.note', {}, '元の Word ファイルに変更なし。図は参考資料として登録可能。'), h('div.actions', {}, h('button.main', { onclick: () => close() }, '閉じる'))]);
 }
 async function exportWord() {
   const b = await toDocx(ed().doc, { style: meta().style, levels: S.p.levels, library: S.p.library, comments: S.p.comments.get(S.cur), mendeley: S.p.meta.mendeley });

@@ -53,6 +53,28 @@ test('自動の段落番号を文字にし、見出しスタイルの無い文�
   assert.equal(r.guessed, 5); assert.deepEqual(r.notes, []);
   assert.doesNotMatch(r.text, /first:-[\d.]+[^>]*>2\.1/);
 });
+test('Word の数式の、上付き・下付き・括弧・分数を残す', async () => {
+  const NS = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"';
+  const r = (t, sty) => `<m:r>${sty ? `<m:rPr><m:sty m:val="${sty}"/></m:rPr>` : ''}<m:t>${t}</m:t></m:r>`, x = (n, ...k) => `<m:${n}>${k.join('')}</m:${n}>`;
+  const read = async (math) => {
+    const zip = new JSZip();
+    zip.file('word/document.xml', `<w:document ${NS}><w:body><w:p><w:r><w:t xml:space="preserve">by </w:t></w:r><m:oMath>${math}</m:oMath><w:r><w:t>, where</w:t></w:r></w:p></w:body></w:document>`);
+    const { text } = await fromDocx(await zip.generateAsync({ type: 'nodebuffer' }), new Map());
+    const flat = (s) => s.replace(/<\/?i>/g, '').replace(/<\/(su[bp])><\1>/g, ''); // 画面の形では、斜体が上付き・下付きの外側になる
+    assert.equal(flat(docText(parseDoc(text))), flat(text));
+    return text.trim().replace(/^<p[^>]*>by |, where<\/p>$/g, '');
+  };
+  const b = (s) => x('sSubSup', x('e', r('β')), x('sub', r(s, 'p')), x('sup', r('2')));
+  assert.equal(await read(x('sSup', x('e', x('d', x('dPr', '<m:ctrlPr/>'), x('e', b('obs'), r('-'), b('inst')))), x('sup', r('1/2')))),
+    '(<i>β</i><sub>obs</sub><sup>2</sup>−<i>β</i><sub>inst</sub><sup>2</sup>)<sup>1/2</sup>');
+  const f = x('f', x('num', r('K'), r('λ')), x('den', r('β'), x('func', x('fName', r('cos', 'p')), x('e', r('θ')))));
+  assert.equal(await read(r('D=') + f), '<i>D</i>=<i>Kλ</i>/(<i>β</i>cos <i>θ</i>)');
+  assert.equal(await read(r('k') + x('f', x('num', r('1')), x('den', r('2')))), '<i>k</i>(1/2)');
+  assert.equal(await read(x('rad', x('radPr', '<m:degHide m:val="1"/>'), x('deg'), x('e', r('a+b')))), '√(<i>a</i>+<i>b</i>)');
+  assert.equal(await read(x('d', '<m:dPr><m:begChr m:val="["/><m:endChr m:val=""/></m:dPr>', x('e', r('x&lt;1')))), '[<i>x</i>&lt;1');
+  assert.equal(await read(x('sSup', x('e', r('e', 'p')), x('sup', r('-'), x('sSup', x('e', r('x')), x('sup', r('2')))))), 'e<sup>−<i>x</i>^2</sup>');
+  assert.equal(await read(x('acc', '<m:accPr><m:chr m:val="\u0305"/></m:accPr>', x('e', r('x')))), '<i>x\u0305</i>');
+});
 test('文献リストのインデントが、Word との往復で残る', async () => {
   const trip = async (fmt) => {
     const files = docxParts(parseDoc(`<p id="a">x<cite data-refs="r1"></cite></p>\n<div id="b" data-bib="1"${fmt}></div>\n`), { library: lib() }), zip = new JSZip();

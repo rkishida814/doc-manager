@@ -1,6 +1,7 @@
 // Word → 原稿。読み取れないものは、黙って捨てずに notes で知らせる
 import { escapeHTML, newId, tagOfLevel, DEFAULT_LEVELS } from '../src/core/blocks.js';
 import { addItems } from './cite.js';
+import { mathHTML } from './omml.js';
 import { LATIN, JAPANESE } from './schema.js';
 import { BIB, CELL, LEVEL_STYLE, diffFmt, levelStyle, strFmt } from './format.js';
 
@@ -239,7 +240,7 @@ export async function fromDocx(file, library, known) {
     let h = '';
     for (const c of [...e.children]) {
       const n = c.localName;
-      if (c.namespaceURI !== W) { if (/^oMath/.test(n)) { h += escapeHTML([...c.getElementsByTagName('*')].filter((x) => x.localName === 't').map((x) => x.textContent).join('')); miss('数式（文字だけ読み込み）'); } else if (n === 'AlternateContent') { miss('図'); h += '[図]'; } continue; }
+      if (c.namespaceURI !== W) { if (/^oMath/.test(n)) { const m = mathHTML(c); if (m) h += wrapC(m); miss('数式（上付き・下付き・括弧などを、文字の書式で再現。元の Word と要照合）'); } else if (n === 'AlternateContent') { miss('図'); h += '[図]'; } continue; }
       if (n === 'r') h += run(c, heading);
       else if (n === 'commentRangeStart') { const id = cmap.get(val(c, 'id')); if (id) openC.add(id); } else if (n === 'commentRangeEnd') openC.delete(cmap.get(val(c, 'id')));
       else if (n === 'del' || n === 'moveFrom') miss('変更履歴（承諾した形で読み込み）');

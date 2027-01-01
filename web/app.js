@@ -839,7 +839,7 @@ function drawComments() {
     };
     const mine = c.author === S.me.login || c.author === 'doc-manager', all = [c, ...(c.replies || [])], [nav, past] = all.length > 1 ? pastOf(c, all.slice(0, -1).map(say)) : [], name = h('span.t-no', {}, no);
     const cls = [c.resolved && 'done', c.id === S.com && 'cur', unfolded.has(c.id) && 'open-done'].filter(Boolean).join(' ');
-    return h('div.thread', { class: cls, id: `t-${c.id}`, onclick: (e) => { if (!e.target.closest('button,textarea')) goComment(c.id); } },
+    return h('div.thread', { class: cls, id: `t-${c.id}`, onclick: (e) => { if (!e.target.closest('button,textarea')) goComment(c.id, true); } },
       c.resolved ? h('button.plain.fold', { 'aria-expanded': String(unfolded.has(c.id)), onclick: () => unfold(c.id) }, name, h('span', {}, `解決済み　${c.text}`))
         : h('div.t-head', {}, name, nav || h('span.who', {}, `${c.author}　${when(c.at)}`)),
       h('div.t-main', {},
@@ -866,13 +866,20 @@ function focusThread(id) {
   if (t?.classList.contains('done')) unfold(id, true);
   markStyle();
 }
-// 本文の対象の箇所と、コメント欄の両方を、そのコメントに合わせる
-function goComment(id) {
+// コメント欄を、そのコメントの先頭が見える位置へ動かす。全体が見えていれば動かさない
+function showThread(id) {
+  const t = document.getElementById(`t-${id}`);
+  if (!t) return;
+  const r = t.getBoundingClientRect(), top = ui.sideTabs.getBoundingClientRect().bottom + 10;
+  if (r.top < top - 10 || r.bottom > ui.box.getBoundingClientRect().bottom) ui.box.scrollTop += r.top - top;
+}
+// 本文の対象の箇所と、コメント欄の両方を、そのコメントに合わせる（コメント欄の中を押したときは、欄は動かさない）
+function goComment(id, inSide = false) {
   if (S.side !== 'comments') setComments(true);
   focusThread(id); // 目印を出してから探す
   const x = threads().find((t) => t.c.id === id), mark = ed().view.dom.querySelector(`[data-c="${id}"]`);
   if (mark) mark.scrollIntoView({ block: 'center' }); else if (x && x.pos !== Infinity) ed().scrollTo(x.pos, false);
-  document.getElementById(`t-${id}`)?.scrollIntoView({ block: 'nearest' });
+  if (!inSide) showThread(id);
 }
 // カーソルを止めると出るアイコンのパネル：未解決のコメントの一覧と、前後への移動
 function commentPanel(box) {
@@ -935,9 +942,9 @@ function findLink(id) {
   return null;
 }
 function clickMark(e) {
-  if (S.reader || !ed().view.state.selection.empty) return;
-  const c = e.target.closest('[data-c]'), l = e.target.closest('[data-l]');
-  if (c && S.side === 'comments') { focusThread(c.dataset.c); document.getElementById(`t-${c.dataset.c}`)?.scrollIntoView({ block: 'nearest' }); }
+  if (S.reader) return;
+  const c = e.target.closest('[data-c]'), l = ed().view.state.selection.empty && e.target.closest('[data-l]'); // コメントは、押すときに少し動いて文字が選択されても表示する
+  if (c && S.side === 'comments') { focusThread(c.dataset.c); showThread(c.dataset.c); }
   if (!l) return;
   const id = l.dataset.l, t = findLink(id);
   const pop = h('div.linkpop', { style: `left:${Math.min(e.clientX, window.innerWidth - 400)}px;top:${Math.min(e.clientY + 18, window.innerHeight - 220)}px` },

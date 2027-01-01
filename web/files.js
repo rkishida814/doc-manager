@@ -36,12 +36,30 @@ export async function resolve(pid, ref) {
   return null;
 }
 const MIME = { pdf: 'application/pdf', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml' };
-export function show(panel, file, close) {
-  const mime = MIME[file.name.split('.').pop().toLowerCase()];
-  const url = mime && URL.createObjectURL(new Blob([file], { type: mime }));
+let closeLast = null;
+export async function show(panel, file, close) {
+  closeLast?.();
+  closeLast = null;
+  const ext = file.name.split('.').pop().toLowerCase(), mime = MIME[ext], office = /^(pptx|docx)$/.test(ext);
+  const url = mime && URL.createObjectURL(new Blob([file], { type: mime })), info = h('small'), body = office ? h('div.office') : null;
+  const done = () => { if (url) URL.revokeObjectURL(url); closeLast = null; close(); };
   panel.replaceChildren(
-    h('div.panel-head', {}, h('b', {}, file.name), h('button', { onclick: () => { if (url) URL.revokeObjectURL(url); close(); } }, '閉じる')),
-    !url ? h('p.note', {}, 'アプリ内表示に未対応の形式。対応するアプリで開いてください。')
-      : mime === 'application/pdf' ? h('iframe', { src: url, title: file.name }) : h('div.pic', {}, h('img', { src: url, alt: file.name })),
+    h('div.panel-head', {}, h('b', {}, file.name), info, h('button', { onclick: () => { closeLast?.(); done(); } }, '閉じる')),
+    body || (!url ? h('p.note', {}, /^(ppt|doc)$/.test(ext) ? '古い形式（.ppt・.doc）の表示は非対応。.pptx・.docx か PDF で保存し直したファイルを登録してください。' : 'アプリ内表示に未対応の形式。対応するアプリで開いてください。')
+      : mime === 'application/pdf' ? h('iframe', { src: url, title: file.name }) : h('div.pic', {}, h('img', { src: url, alt: file.name }))),
   );
+  if (!office) return;
+  info.textContent = '読み込み中…';
+  let v = null, gone = false, text = '';
+  closeLast = () => { gone = true; v?.close(); };
+  const draw = (notes = []) => { if (text) { info.textContent = `${text}${notes.length ? '（一部再現不可）' : ''}`; info.title = notes.map(([k, n]) => `${k}：${n}`).join('\n'); } };
+  let notes = [];
+  try {
+    const { showOffice } = await import('./office.js');
+    if (gone) return;
+    v = await showOffice(body, file, (l) => { notes = l; draw(l); });
+    if (gone) { v.close(); return; }
+    text = `${v.count} ${v.unit}`;
+    draw(notes);
+  } catch (e) { if (!gone) { info.textContent = ''; body.replaceWith(h('p.note', { style: 'padding:12px' }, `表示できません：${e.message}`)); } }
 }

@@ -179,7 +179,7 @@ dialog:has(.levels) { width: min(720px, 94vw); }
 .side-foot { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 10px; } .side-foot .line { display: grid; grid-template-columns: 7em 1fr; align-items: center; margin-bottom: 10px; font-size: 13px; }
 @media (min-width: 1120px) { dialog:has(.levels) { margin-right: min(var(--side, 320px) + 24px, 100vw - 740px); } }
 .side[hidden], .viewer[hidden] { display: none; }
-.viewer iframe { flex: 1; border: 0; } .pic { flex: 1; overflow: auto; padding: 10px; } .pic img { max-width: 100%; }
+.viewer iframe { flex: 1; border: 0; } .office { flex: 1; min-height: 0; overflow: auto; } .viewer .panel-head b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .viewer .panel-head small { flex: none; margin-left: auto; } .viewer .panel-head button { flex: none; } .pic { flex: 1; overflow: auto; padding: 10px; } .pic img { max-width: 100%; }
 .panel-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--line); }
 .thread { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 10px; margin-bottom: 10px; line-height: 1.6; }
 .thread.cur { border-color: #d8b93a; box-shadow: 0 0 0 2px #ffefb0; } .thread.done { padding: 4px 8px; background: #f3f4f6; }

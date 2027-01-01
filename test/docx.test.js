@@ -139,3 +139,20 @@ test('長い原稿でも、1 段落の変更なら差分は一瞬', () => {
   assert.deepEqual(quick.changes, full.changes);
   console.log(`2000 段落・約 24 万語・4 万か所の変更：初回 ${all.toFixed(0)} ms、1 段落の変更後 ${one.toFixed(0)} ms`);
 });
+test('Word を閲覧用のページに分ける（改ページ・ヘッダー・表・図・ぶら下げ）', async () => {
+  const { docxPages } = await import('../web/docx-view.js');
+  const ns = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"';
+  const pic = (id) => `<w:r><w:drawing><wp:inline><wp:extent cx="1270000" cy="635000"/><a:graphic><a:graphicData><pic:pic><pic:blipFill><a:blip r:embed="${id}"/></pic:blipFill></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>`;
+  const zip = new JSZip();
+  zip.file('word/_rels/document.xml.rels', '<Relationships><Relationship Id="h" Target="header1.xml"/><Relationship Id="p" Target="media/a.png"/><Relationship Id="e" Target="media/b.emf"/></Relationships>');
+  zip.file('word/header1.xml', `<w:hdr ${ns}><w:p><w:r><w:t>頁 </w:t></w:r><w:fldSimple w:instr=" PAGE "><w:r><w:t>9</w:t></w:r></w:fldSimple></w:p></w:hdr>`);
+  zip.file('word/media/a.png', 'x'); zip.file('word/media/b.emf', 'x');
+  zip.file('word/document.xml', `<w:document ${ns}><w:body><w:p><w:pPr><w:ind w:leftChars="150" w:left="2520" w:hangingChars="1050" w:hanging="2205"/></w:pPr><w:r><w:t>前半&lt;script&gt;</w:t></w:r><w:r><w:lastRenderedPageBreak/><w:rPr><w:b/></w:rPr><w:t>後半</w:t></w:r></w:p>
+    <w:tbl><w:tblGrid><w:gridCol w:w="2000"/><w:gridCol w:w="2000"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:gridSpan w:val="2"/></w:tcPr><w:p><w:r><w:t>セル</w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:p>${pic('p')}${pic('e')}</w:p>
+    <w:sectPr><w:headerReference w:type="default" r:id="h"/><w:pgSz w:w="11906" w:h="16838"/></w:sectPr></w:body></w:document>`);
+  const d = await docxPages(zip, async (p) => (p.endsWith('.png') ? 'blob:a' : null)), [a, b] = d.html;
+  assert.equal(d.html.length, 2);
+  assert.match(a, /頁 [^]*?1<[^]*前半&lt;script&gt;/); assert.match(b, /頁 [^]*?2<[^]*後半[^]*colspan="2"[^]*セル[^]*<img src="blob:a"/);
+  assert.match(a, /126pt;text-indent:-110\.25pt/);
+  assert.match(b, /表示できない形式の画像/); assert.equal(d.notes.length, 1);
+});

@@ -13,7 +13,8 @@
   "scripts": {
     "start": "node server.js",
     "test": "node --test test/*.test.js",
-    "vendor": "esbuild web/vendor/pm-entry.js --bundle --format=esm --minify --legal-comments=eof --outfile=web/vendor/pm.js && cp node_modules/jszip/dist/jszip.min.js web/vendor/jszip.min.js"
+    "vendor": "esbuild web/vendor/pm-entry.js --bundle --format=esm --minify --legal-comments=eof --outfile=web/vendor/pm.js && cp node_modules/jszip/dist/jszip.min.js web/vendor/jszip.min.js",
+    "vendor:slides": "for n in pptx-import layout html units ooxml spin cutout scalebar richtext gradient linegeom; do cp ../slide-creator/src/core/$n.js web/vendor/slides/core/; done && cp ../slide-creator/web/tiff.js web/vendor/slides/"
   },
   "license": "UNLICENSED",
   "devDependencies": {

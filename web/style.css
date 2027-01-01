@@ -87,6 +87,7 @@ dialog h2 { margin: 0 0 12px; font-size: 16px; }
 .ProseMirror-selectednode { outline: 2px solid #93b4f5; }
 .flash { background: var(--hover) !important; }
 .show-comments [data-c] { background: #ffefb0; cursor: pointer; }
+.spot { display: none; } .show-comments .spot { display: inline-block; width: .42em; height: 1.1em; margin: 0 1px; vertical-align: -.2em; border-radius: 2px; background: #ffd95c; text-indent: 0; }
 [data-l] { text-decoration: underline dotted #2a7a4b; text-underline-offset: .22em; cursor: pointer; }
 .ins { color: #c00000; text-decoration: underline; } .ins.fmt { text-decoration-style: dotted; }
 del { color: #c00000; opacity: .6; }

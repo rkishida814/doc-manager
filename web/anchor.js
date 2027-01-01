@@ -1,6 +1,6 @@
 // コメントの対象の文章を消して書き直しても、コメントが元の場所に残るようにする。
 // 対象が消えた場所（または、消しながら書き直している範囲）を覚え、そこに書いた文章に同じコメントの印を付ける
-import { Plugin, PluginKey, TextSelection } from './vendor/pm.js';
+import { Plugin, PluginKey, TextSelection, Decoration, DecorationSet } from './vendor/pm.js';
 import { schema } from './schema.js';
 
 export const anchorKey = new PluginKey('anchor');
@@ -67,7 +67,15 @@ export const anchorPlugin = (spots = []) => new Plugin({
       return out;
     },
   },
-  props: { handleDOMEvents: { compositionend: (view) => { setTimeout(() => { if (!view.isDestroyed) markAnchors(view); }, 60); return false; } } },
+  props: {
+    // 消した場所の目印。data-c は対象の文章と同じなので、クリックや移動も同じように働く
+    decorations: (state) => (anchorKey.getState(state).size ? DecorationSet.create(state.doc, [...lostSpots(state)].map(([id, { from }]) => Decoration.widget(from, () => {
+      const e = document.createElement('span');
+      e.className = 'spot'; e.dataset.c = id; e.title = 'コメントの対象があった場所（文章は削除済み）';
+      return e;
+    }, { side: -1, key: `s${id}`, ignoreSelection: true }))) : null),
+    handleDOMEvents: { compositionend: (view) => { setTimeout(() => { if (!view.isDestroyed) markAnchors(view); }, 60); return false; } },
+  },
 });
 
 // 書き直した文章に印を付ける。日本語の変換中に付けると変換が切れるので、確定を待つ

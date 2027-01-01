@@ -113,7 +113,8 @@ test('コメントの対象を消して書き直しても、コメントが残�
   select('target words'); { const { from, to } = e.view.state.selection; S.p.comments.get(id).push({ id: 'cz', author: 'AI', at: '', text: '直す', replies: [] }); e.addMark('comment', 'cz', from, to); }
   const c = S.p.comments.get(id)[0], marked = () => [...e.view.dom.querySelectorAll('[data-c=cz]')].map((x) => x.textContent).join('');
   go('target words'); assert.equal(marked(), ''); assert.ok(c.spot.b); // 消した：場所を覚える
-  type('new'); type(' text'); assert.equal(marked(), 'new text'); assert.equal(c.spot, undefined); // 書いた文章に引き継ぐ
+  assert.equal($$('.scroll:not([hidden]) .spot[data-c=cz]').length, 1); assert.doesNotMatch(text(), /spot/); // 目印は画面だけ
+  type('new'); type(' text'); assert.equal(marked(), 'new text'); assert.equal(c.spot, undefined); assert.equal($$('.scroll:not([hidden]) .spot').length, 0); // 書いた文章に引き継ぐ
   e.view.dispatch(e.view.state.tr.setSelection(TextSelection.create(e.doc, 1))); type('X'); assert.equal(marked(), 'new text'); // 別の場所は対象外
   go('new text', 'again'); assert.equal(marked(), 'again'); // 選んで打ち替え
   await wait(600); go('again'); assert.match(text(), /Before\s+after/); undo(e.view.state, e.view.dispatch.bind(e.view));

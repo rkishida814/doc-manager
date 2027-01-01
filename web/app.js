@@ -771,6 +771,7 @@ function unfold(kind, id, on = !unfolded[kind].has(id)) {
   t?.querySelector(`.fold-${kind}`)?.setAttribute('aria-expanded', String(on));
 }
 function drawComments() {
+  if (S.p && S.cur) markStyle();
   // 書きかけのコメントや返信があるときは、描き直さない
   if (S.side !== 'comments' || !S.cur || !ed() || S.hist || [...ui.side.querySelectorAll('textarea')].some((t) => t.value || t === document.activeElement || t.closest('.new'))) return;
   const doc = S.cur, list = threads(), top = ui.box.scrollTop;
@@ -804,21 +805,26 @@ function drawComments() {
   ui.side.replaceChildren(...(list.length ? list.map(card) : [h('p.note', {}, 'コメントなし')]));
   ui.box.scrollTop = top;
 }
-const curMark = document.head.appendChild(h('style')); // 本文の要素に class を付けると、編集部品がすぐに消すため、書式で示す
+// 本文の側の強調。本文の要素に class を付けると、編集部品がすぐに消すため、書式で示す。対象を消した場所の目印は、解決済みなら選んだときだけ出す
+const markCSS = document.head.appendChild(h('style'));
+function markStyle() {
+  const at = (id) => `[data-c="${id.replace(/[^\w-]/g, '')}"]`, off = (S.p.comments.get(S.cur) || []).filter((c) => c.resolved && c.id !== S.com);
+  markCSS.textContent = [...off.map((c) => `.show-comments .spot${at(c.id)} { display: none; }`), S.com && `.show-comments ${at(S.com)} { background: #ffd95c; } .show-comments .spot${at(S.com)} { background: #f0b400; }`].filter(Boolean).join('\n');
+}
 function focusThread(id) {
   S.com = id;
   document.querySelectorAll('.cur').forEach((e) => e.classList.remove('cur'));
   const t = document.getElementById(`t-${id}`);
   t?.classList.add('cur');
   if (t?.classList.contains('done')) unfold('done', id, true);
-  curMark.textContent = `.show-comments [data-c="${id.replace(/[^\w-]/g, '')}"] { background: #ffd95c; }`;
+  markStyle();
 }
 // 本文の対象の箇所と、コメント欄の両方を、そのコメントに合わせる
 function goComment(id) {
   if (S.side !== 'comments') setComments(true);
+  focusThread(id); // 目印を出してから探す
   const x = threads().find((t) => t.c.id === id), mark = ed().view.dom.querySelector(`[data-c="${id}"]`);
   if (mark) mark.scrollIntoView({ block: 'center' }); else if (x && x.pos !== Infinity) ed().scrollTo(x.pos, false);
-  focusThread(id);
   document.getElementById(`t-${id}`)?.scrollIntoView({ block: 'nearest' });
 }
 // カーソルを止めると出るアイコンのパネル：未解決のコメントの一覧と、前後への移動

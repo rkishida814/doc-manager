@@ -2,6 +2,7 @@
 // AI（や人）がターミナルから原稿の一部だけを読み書きするための道具。プロジェクトのリポジトリを clone したフォルダで使う
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
+import { homedir } from 'node:os';
 import path from 'node:path';
 import { splitBlocks, joinBlocks, plainOf, newId, toLines, parseJSON, levelsOf, levelOfBlock, tagOfLevel, depthOf, unescapeHTML } from '../src/core/blocks.js';
 import { unitsOf } from '../src/core/text.js';
@@ -12,9 +13,9 @@ const USAGE = `doc は「${RUN}」の略
 
 プロジェクトを開く（どのフォルダでも可。git か gh での GitHub へのログインが必要）
   doc list                                プロジェクトの題名の一覧
-  doc open <題名>                         題名で探し、いまのフォルダの下に取得（取得済みなら最新にする）して、目次を表示
+  doc open <題名>                         題名で探し、取得（取得済みなら、そのフォルダを最新にする）して、目次を表示
 
-原稿の読み書き（プロジェクトのフォルダで実行）
+原稿の読み書き（どのフォルダでも可。プロジェクトのフォルダの外では、最後に使ったプロジェクトが対象）
   doc outline                             文書と見出しの一覧
   doc read <id>                           見出しの id ならその節、段落の id ならその段落
   doc find <語>                           語を含む段落
@@ -24,7 +25,9 @@ const USAGE = `doc は「${RUN}」の略
   doc comments [all]                      未解決の（all ならすべての）コメント
   doc comment <id> "<対象の語句>" "<コメント>"
   doc reply <コメントの id> "<返信>"
-  doc save                                commit と push（変更の内容は自動で記録）`;
+  doc save                                commit と push（変更の内容は自動で記録）。フォルダの外では、変更のあるプロジェクトが対象
+
+フォルダを指定するときは、末尾に -C <フォルダ>`;
 
 const fail = (m) => { console.error(m); process.exit(1); };
 
@@ -53,6 +56,18 @@ async function login() {
 // git の認証が未設定でも、gh があればそのログインを使う
 const AUTH = quiet('gh', ['--version']) ? ['-c', 'credential.https://github.com.helper=!gh auth git-credential'] : [];
 let [cmd, ...args] = process.argv.slice(2);
+const into = args.at(-2) === '-C' ? args.splice(-2)[1] : '';
+if (into) try { process.chdir(into); } catch { fail(`フォルダがありません：${into}`); }
+
+// 使ったプロジェクトのフォルダを、新しい順に覚える。コマンドにフォルダ名を書かずに済むので、会話や原稿が変わっても同じコマンドになる
+const MEMO = path.join(homedir(), '.doc-manager', 'folders.json');
+const folders = () => { try { return JSON.parse(readFileSync(MEMO, 'utf8')).filter((d) => existsSync(path.join(d, 'project.json'))); } catch { return []; } };
+function remember() {
+  const now = folders(), dir = process.cwd();
+  if (now[0] === dir) return;
+  try { mkdirSync(path.dirname(MEMO), { recursive: true }); writeFileSync(MEMO, JSON.stringify([dir, ...now.filter((d) => d !== dir)], null, 1)); } catch { /* 書けない PC では、フォルダの中で実行する */ }
+}
+const OURS = ['project.json', 'library.json', 'docs', 'comments', 'points'];
 if (!cmd || cmd === 'help') { console.log(USAGE); process.exit(0); }
 
 // GitHub にある自分のプロジェクトを、題名で探す
@@ -75,19 +90,26 @@ if (cmd === 'open') {
   if (!q) fail(`題名を指定してください\n${showList(l)}`);
   const same = l.filter((x) => [x.title, x.repo, x.repo.split('/')[1]].some((s) => key(s) === q)), hit = same.length ? same : l.filter((x) => key(x.title).includes(q));
   if (hit.length !== 1) fail(`${hit.length ? `「${args.join(' ')}」に当てはまるプロジェクトが複数あります。doc open <所有者/名前> で指定してください` : `「${args.join(' ')}」というプロジェクトはありません`}\n${showList(hit.length ? hit : l)}`);
-  const [{ repo, title }] = hit, dir = path.resolve(repo.split('/')[1]);
+  const [{ repo, title }] = hit, here = path.resolve(repo.split('/')[1]);
+  const isRepo = (d) => quiet('git', ['-C', d, 'remote', 'get-url', 'origin']).replace(/\.git$/, '').toLowerCase().endsWith(`/${repo.toLowerCase()}`);
+  const dir = into || existsSync(here) ? here : folders().find(isRepo) || here; // 別の場所に取得済みなら、それを使う
   const git = (...a) => execFileSync('git', ['-C', dir, ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] });
   if (existsSync(dir)) {
-    let from = '';
-    try { from = git('remote', 'get-url', 'origin').trim().replace(/\.git$/, ''); } catch { /* Git のフォルダではない */ }
-    if (!from.toLowerCase().endsWith(repo.toLowerCase())) fail(`同じ名前の別のフォルダがあります。別の場所で実行してください：${dir}`);
+    if (!isRepo(dir)) fail(`同じ名前の別のフォルダがあります。別の場所で実行してください：${dir}`);
     try { git(...AUTH, 'pull', '--ff-only', '-q'); } catch { fail(`最新にできませんでした。保存していない変更がないか、git status で確かめてください：${dir}`); }
   } else try { execFileSync('git', [...AUTH, 'clone', '-q', `https://github.com/${repo}.git`, dir], { stdio: ['ignore', 'ignore', 'inherit'] }); } catch { fail(`取得できませんでした：${repo}`); }
-  console.log(`${title} を開きました。以後のコマンドは、次のフォルダで実行：\n  ${dir}\n`);
+  console.log(`${title} を開きました。フォルダ：${dir}\n以後のコマンドは、どのフォルダからでも実行できます（cd などは不要）。保存：${RUN} save\n`);
   process.chdir(dir);
   cmd = 'outline';
 }
+if (!existsSync('project.json') && !into && !['list', 'open'].includes(cmd)) {
+  const all = folders(), hit = cmd === 'save' ? all.filter((d) => quiet('git', ['-C', d, 'status', '--porcelain', '--', ...OURS])) : all.slice(0, 1);
+  if (hit.length > 1) fail(`変更のあるプロジェクトが複数あります。保存するものを指定してください\n${hit.map((d) => `  ${RUN} save -C "${d}"`).join('\n')}`);
+  if (all.length && !hit.length) { console.log('変更なし'); process.exit(0); }
+  if (hit.length) { process.chdir(hit[0]); console.error(`対象：${hit[0]}`); }
+}
 if (!existsSync('project.json')) fail('project.json がありません。doc open <題名> で開くか、プロジェクトのフォルダで実行してください');
+remember();
 const meta = JSON.parse(readFileSync('project.json', 'utf8'));
 const docs = meta.docs.map((d) => {
   const file = `docs/${d.id}.html`;
@@ -231,7 +253,7 @@ const run = {
   },
   async save() {
     const git = (...a) => execFileSync('git', a, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] });
-    const ours = ['project.json', 'library.json', 'docs', 'comments', 'points'].filter((p) => existsSync(p));
+    const ours = OURS.filter((p) => existsSync(p));
     if (!git('status', '--porcelain', '--', ...ours).trim()) { console.log('変更なし'); return; }
     const note = args.join(' ') || summary(), { name: me } = await login(), file = `points/${me}.json`;
     mkdirSync('points', { recursive: true });

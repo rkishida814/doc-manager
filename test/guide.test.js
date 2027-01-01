@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -26,10 +26,34 @@ test('コメントの対象は、書式の切れ目をまたいでもよい', ()
     mkdirSync(path.join(dir, 'docs'));
     writeFileSync(path.join(dir, 'project.json'), JSON.stringify({ title: 'T', docs: [{ id: 'm', title: 'M' }] }));
     writeFileSync(path.join(dir, 'docs/m.html'), '<p id="x">Student’s <i>t</i>-test, <i>p</i> &lt; 0.05.</p>\n');
-    const doc = (...a) => execFileSync(process.execPath, [path.resolve('bin/doc.js'), ...a], { cwd: dir, encoding: 'utf8' });
+    const doc = (...a) => execFileSync(process.execPath, [path.resolve('bin/doc.js'), ...a], { cwd: dir, encoding: 'utf8', env: { ...process.env, HOME: dir, USERPROFILE: dir } });
     doc('comment', 'x', "Student's t-test", 'A'); doc('comment', 'x', 'p < 0.05', 'B');
     const text = readFileSync(path.join(dir, 'docs/m.html'), 'utf8');
     assert.equal(text.replace(/<\/?span[^>]*>/g, ''), '<p id="x">Student’s <i>t</i>-test, <i>p</i> &lt; 0.05.</p>\n');
     assert.match(doc('comments'), /「Student’s t-test」[^]*「p < 0\.05」/);
   } finally { rmSync(dir, { recursive: true }); }
+});
+test('フォルダの外でも、同じコマンドで使える', () => {
+  const home = mkdtempSync(path.join(tmpdir(), 'dm-')), env = { ...process.env, HOME: home, USERPROFILE: home };
+  const doc = (cwd, ...a) => { const r = spawnSync(process.execPath, [path.resolve('bin/doc.js'), ...a], { cwd, encoding: 'utf8', env }); return r.stdout + r.stderr; };
+  try {
+    const [a, b] = ['a', 'b'].map((n) => {
+      const d = path.join(home, n);
+      mkdirSync(path.join(d, 'docs'), { recursive: true });
+      writeFileSync(path.join(d, 'project.json'), JSON.stringify({ title: n, docs: [{ id: 'm', title: `文書${n}` }] }));
+      writeFileSync(path.join(d, 'docs/m.html'), `<p id="x${n}">Text ${n}.</p>\n`);
+      const git = (...x) => execFileSync('git', ['-C', d, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...x]);
+      git('init', '-q'); git('add', '.'); git('commit', '-q', '-m', 'x');
+      return d;
+    });
+    assert.match(doc(home, 'save'), /project\.json がありません/);
+    doc(a, 'outline'); doc(b, 'outline');
+    assert.match(doc(home, 'outline'), /文書b/);
+    assert.match(doc(home, 'outline', '-C', a), /文書a/);
+    assert.match(doc(home, 'save'), /変更なし/);
+    doc(home, 'comment', 'xa', 'Text', 'A', '-C', a); doc(home, 'comment', 'xb', 'Text', 'B', '-C', b);
+    const out = doc(home, 'save');
+    assert.match(out, /複数あります/);
+    assert.ok(out.includes('a"') && out.includes('b"'));
+  } finally { rmSync(home, { recursive: true }); }
 });

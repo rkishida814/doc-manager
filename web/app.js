@@ -762,13 +762,29 @@ function threads() {
   return (S.p.comments.get(S.cur) || []).map((c) => ({ c, pos: pos(c), gone: at.has(c.id) ? '' : lost.has(c.id) ? '対象の文章は削除済み。同じ場所に書くと、引き継ぎ' : '対象の文章は本文から削除済み' }))
     .sort((a, b) => (a.pos === b.pos ? 0 : a.pos - b.pos)).map((x, i) => ({ ...x, no: i + 1 }));
 }
-// 折りたたみ。解決済みは 1 行に、返信のあるものは最新だけを出す。開いたものを覚えておく（書きかけの返信を消さないよう、描き直さずに切り替える）
-const unfolded = { done: new Set(), past: new Set() };
-function unfold(kind, id, on = !unfolded[kind].has(id)) {
-  unfolded[kind][on ? 'add' : 'delete'](id);
+// 折りたたみ。解決済みは 1 行に、返信のあるものは最新だけを出し、1 件ずつさかのぼる。開いたものと、さかのぼった件数を覚えておく（書きかけの返信を消さないよう、描き直さずに切り替える）
+const unfolded = new Set(), back = new Map();
+function unfold(id, on = !unfolded.has(id)) {
+  unfolded[on ? 'add' : 'delete'](id);
   const t = document.getElementById(`t-${id}`);
-  t?.classList.toggle(`open-${kind}`, on);
-  t?.querySelector(`.fold-${kind}`)?.setAttribute('aria-expanded', String(on));
+  t?.classList.toggle('open-done', on);
+  t?.querySelector('.fold')?.setAttribute('aria-expanded', String(on));
+}
+// 過去のコメント：新しい方から n 件だけを出す。返すのは [ボタンの行, 過去のコメントの欄]
+function pastOf(c, items) {
+  const older = h('button.plain', { onclick: () => set(n + 1) }), close = h('button.plain', { onclick: () => set(0) }, '閉じる');
+  const nav = h('div.older', {}, older, close), list = h('div.past', {}, items);
+  let n;
+  const set = (k) => {
+    n = Math.min(k, items.length);
+    back.set(c.id, n);
+    items.forEach((e, i) => { e.hidden = i < items.length - n; });
+    list.hidden = close.hidden = !n;
+    older.disabled = n === items.length;
+    older.textContent = older.disabled ? '最初のコメントまで表示中' : `↑ 1つ前のコメント（残り ${items.length - n} 件）`;
+  };
+  set(back.get(c.id) || 0);
+  return [nav, list];
 }
 function drawComments() {
   if (S.p && S.cur) markStyle();
@@ -776,7 +792,6 @@ function drawComments() {
   if (S.side !== 'comments' || !S.cur || !ed() || S.hist || [...ui.side.querySelectorAll('textarea')].some((t) => t.value || t === document.activeElement || t.closest('.new'))) return;
   const doc = S.cur, list = threads(), top = ui.box.scrollTop;
   const done = () => { S.p.draftSoon(); status(); drawComments(); };
-  const fold = (kind, c, ...kids) => h(`button.plain.fold.fold-${kind}`, { 'aria-expanded': String(unfolded[kind].has(c.id)), onclick: () => unfold(kind, c.id) }, kids);
   const say = (m) => h('div.say', {}, h('div.who', {}, `${m.author}　${when(m.at)}`), h('div.body', {}, m.text));
   const card = ({ c, no, gone }) => {
     const box = h('textarea', { rows: 1, placeholder: keys('返信（⌘Enter で確定）'), onkeydown: (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) reply(); } });
@@ -789,17 +804,16 @@ function drawComments() {
       box.blur();
       done();
     };
-    const mine = c.author === S.me.login || c.author === 'doc-manager', all = [c, ...(c.replies || [])], past = all.slice(0, -1), name = h('span.t-no', {}, no);
-    const cls = [c.resolved && 'done', c.id === S.com && 'cur', ...Object.keys(unfolded).map((k) => unfolded[k].has(c.id) && `open-${k}`)].filter(Boolean).join(' ');
+    const mine = c.author === S.me.login || c.author === 'doc-manager', all = [c, ...(c.replies || [])], [nav, past] = all.length > 1 ? pastOf(c, all.slice(0, -1).map(say)) : [], name = h('span.t-no', {}, no);
+    const cls = [c.resolved && 'done', c.id === S.com && 'cur', unfolded.has(c.id) && 'open-done'].filter(Boolean).join(' ');
     return h('div.thread', { class: cls, id: `t-${c.id}`, onclick: (e) => { if (!e.target.closest('button,textarea')) goComment(c.id); } },
-      c.resolved ? fold('done', c, name, h('span', {}, `解決済み　${c.text}`))
-        : h('div.t-head', {}, name, past.length ? fold('past', c, h('span', {}, `過去のコメント ${past.length} 件`)) : h('span.who', {}, `${c.author}　${when(c.at)}`)),
+      c.resolved ? h('button.plain.fold', { 'aria-expanded': String(unfolded.has(c.id)), onclick: () => unfold(c.id) }, name, h('span', {}, `解決済み　${c.text}`))
+        : h('div.t-head', {}, name, nav || h('span.who', {}, `${c.author}　${when(c.at)}`)),
       h('div.t-main', {},
         gone && h('div.who', {}, `（${gone}）`),
-        past.length > 0 && c.resolved && fold('past', c, h('span', {}, `過去のコメント ${past.length} 件`)),
-        past.length > 0 && h('div.past', {}, past.map(say)),
-        past.length || c.resolved ? say(all.at(-1)) : h('div.body', {}, c.text), box,
-        h('div.row', {}, h('button.plain', { onclick: reply }, '返信'), h('button.plain', { onclick: () => { c.resolved = !c.resolved; unfolded.done.delete(c.id); done(); } }, c.resolved ? '未解決に戻す' : '解決済み'),
+        c.resolved && nav, past,
+        past || c.resolved ? say(all.at(-1)) : h('div.body', {}, c.text), box,
+        h('div.row', {}, h('button.plain', { onclick: reply }, '返信'), h('button.plain', { onclick: () => { c.resolved = !c.resolved; unfolded.delete(c.id); done(); } }, c.resolved ? '未解決に戻す' : '解決済み'),
           mine && h('button.plain', { onclick: () => { S.p.comments.set(doc, S.p.comments.get(doc).filter((x) => x !== c)); ed().removeMark('comment', c.id); done(); } }, '削除'))));
   };
   ui.side.replaceChildren(...(list.length ? list.map(card) : [h('p.note', {}, 'コメントなし')]));
@@ -816,7 +830,7 @@ function focusThread(id) {
   document.querySelectorAll('.cur').forEach((e) => e.classList.remove('cur'));
   const t = document.getElementById(`t-${id}`);
   t?.classList.add('cur');
-  if (t?.classList.contains('done')) unfold('done', id, true);
+  if (t?.classList.contains('done')) unfold(id, true);
   markStyle();
 }
 // 本文の対象の箇所と、コメント欄の両方を、そのコメントに合わせる

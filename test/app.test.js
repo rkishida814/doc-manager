@@ -129,8 +129,12 @@ test('コメントの番号・順次移動・折りたたみ・欄の幅', () =>
   for (const [t, k] of [['Q', 'n1'], ['W', 'n2'], ['E', 'n3']]) { select(t); const { from, to } = v.state.selection; e.addMark('comment', k, from, to); }
   A.setSide(''); A.setSide('comments');
   assert.deepEqual($$('.side .thread').map((t) => `${t.querySelector('.t-no').textContent}${t.id}`), ['1t-n1', '2t-n2', '3t-n3']);
-  assert.match($('#t-n1 .past').textContent, /文n1.*途中/s); assert.doesNotMatch($('#t-n1 .past').textContent, /最新/);
-  click('過去のコメント 2 件', $('#t-n1')); assert.ok($('#t-n1.open-past'));
+  const body = (x) => x.querySelector('.body').textContent, all = $$('#t-n1 .say').map(body), seen = () => $$('#t-n1 .say').filter((x) => !x.hidden && !x.parentNode.hidden).map(body);
+  assert.equal(all.length, 3); assert.deepEqual(seen(), all.slice(2));
+  click('残り 2 件', $('#t-n1')); assert.deepEqual(seen(), all.slice(1));
+  A.setSide(''); A.setSide('comments'); assert.deepEqual(seen(), all.slice(1));
+  click('残り 1 件', $('#t-n1')); assert.deepEqual(seen(), all); assert.ok($('#t-n1 .older button').disabled);
+  click('閉じる', $('#t-n1')); assert.deepEqual(seen(), all.slice(2));
   click('解決済み', $('#t-n2')); assert.ok($('#t-n2.open-done'));
   hover('comment'); const at = () => $('.comnav span').textContent, cur = () => $('.thread.cur')?.id;
   assert.equal(at(), '– / 2'); click('次へ', $('.comnav')); assert.equal(cur(), 't-n1'); click('次へ', $('.comnav')); assert.equal(cur(), 't-n3'); assert.equal(at(), '2 / 2');

@@ -1,3 +1,5 @@
+for (const k of Object.keys(process.env)) if (/_(SESSION|THREAD|CONVERSATION)_ID$/.test(k)) delete process.env[k]; // 実行する場所の会話の ID を使わない
+process.env.CLAUDE_CODE_SESSION_ID = 's1';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -87,4 +89,27 @@ test('フォルダの外でも、同じコマンドで使える', () => {
     assert.match(out, /複数あります/);
     assert.ok(out.includes('a"') && out.includes('b"'));
   } finally { rmSync(home, { recursive: true }); }
+});
+test('AI の投稿者名は、会話ごとに番号が分かれる', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'dm-'));
+  try {
+    for (const d of ['docs', 'comments']) mkdirSync(path.join(dir, d));
+    writeFileSync(path.join(dir, 'project.json'), JSON.stringify({ title: 'T', docs: [{ id: 'm', title: 'M' }, { id: 'n', title: 'N' }] }));
+    writeFileSync(path.join(dir, 'docs/m.html'), '<p id="x">One.</p>\n');
+    writeFileSync(path.join(dir, 'docs/n.html'), '<p id="y">Two.</p>\n');
+    writeFileSync(path.join(dir, 'comments/m.json'), JSON.stringify([{ id: 'c1', author: 'AI', at: '', text: '以前の投稿', replies: [] }]));
+    const as = (env) => (...a) => { const r = spawnSync(process.execPath, [path.resolve('bin/doc.js'), ...a], { cwd: dir, encoding: 'utf8', env: { ...process.env, CLAUDE_CODE_SESSION_ID: '', HOME: dir, USERPROFILE: dir, ...env } }); return r.stdout + r.stderr; };
+    const a = as({ CLAUDE_CODE_SESSION_ID: 'sess-a' }), b = as({ CODEX_THREAD_ID: 'sess-b' }), c = as({});
+    assert.match(a('comment', 'x', 'One', 'A'), /AI #1）/);
+    assert.match(b('comment', 'y', 'Two', 'い'.repeat(150)), /AI #2）/); // 別の文書でも番号は通し
+    assert.match(a('reply', 'c1', 'い'.repeat(150)), /AI #1）/);
+    assert.match(b('reply', 'c1', 'い'.repeat(150)), /AI #2）/); // 字数の合計は、会話ごと
+    assert.match(b('reply', 'c1', 'い'.repeat(150)), /投稿していません/);
+    assert.match(c('reply', 'c1', 'C'), /投稿していません[^]*--as new/);
+    assert.match(c('reply', 'c1', 'C', '--as', '2'), /使えません/); // ほかの会話の番号
+    assert.match(c('reply', 'c1', 'C', '--as', 'new'), /AI #3[^]*--as 3/);
+    assert.match(c('reply', 'c1', 'D', '--as', '3', '--max', '300'), /AI #3）/);
+    assert.match(a('thread', 'c1', 'all'), /1\/5 AI（[^]*2\/5 AI #1（この会話）[^]*3\/5 AI #2（[^]*5\/5 AI #3/);
+    assert.ok(!readFileSync(path.join(dir, 'comments/m.json'), 'utf8').includes('sess-a'));
+  } finally { rmSync(dir, { recursive: true }); }
 });

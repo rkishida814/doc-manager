@@ -2,6 +2,7 @@
 // AI（や人）がターミナルから原稿の一部だけを読み書きするための道具。プロジェクトのリポジトリを clone したフォルダで使う
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { splitBlocks, joinBlocks, plainOf, newId, toLines, parseJSON, levelsOf, levelOfBlock, tagOfLevel, depthOf, unescapeHTML } from '../src/core/blocks.js';
@@ -28,6 +29,7 @@ const USAGE = `doc は「${RUN}」の略
   doc comment <id> "<対象の語句>" "<コメント>"
   doc reply <コメントの id> "<返信>"
                                           どちらも 1 件 ${LIMIT} 字まで（半角は 0.5 字）。ユーザーが認めたときだけ、末尾に --max <字数>
+                                          投稿者名（AI #1、AI #2…）は会話ごとに自動で付く。番号を求められたときだけ、末尾に --as <番号 | new>
   doc save                                commit と push（変更の内容は自動で記録）。フォルダの外では、変更のあるプロジェクトが対象
 
 フォルダを指定するときは、末尾に -C <フォルダ>`;
@@ -189,9 +191,27 @@ function cut(s) {
   const end = [...s].findIndex((ch) => (n += width(ch)) > LIMIT);
   return end < 0 ? s : `${[...s].slice(0, end).join('')}…（全 ${size(s)} 字）`;
 }
-// 長いコメントを止める。返信を分けて書いても、直前に続けて書いた AI の分（10 分以内）は合計で数える
-function checkSize(text, max, before = []) {
-  const k = before.findLastIndex((m) => m.author !== 'AI' || Date.now() - Date.parse(m.at) > 6e5), run = before.slice(k + 1).reduce((n, m) => n + size(m.text), 0), n = size(text) + run;
+// 投稿者名。AI の会話（セッション）ごとに AI #1、AI #2… と番号を付ける。会話の ID が環境変数にあれば、それで見分ける（記録するのは、元に戻せない短い符号だけ）
+const SESSION = ['CLAUDE_CODE_SESSION_ID', 'CODEX_THREAD_ID', ...Object.keys(process.env).filter((k) => /^(CLAUDE|CODEX|GEMINI|ANTIGRAVITY|CURSOR|COPILOT|WINDSURF)\w*_(SESSION|THREAD|CONVERSATION)_ID$/.test(k)).sort()].map((k) => process.env[k]).find(Boolean);
+const BY = SESSION && createHash('sha256').update(SESSION).digest('hex').slice(0, 10);
+const posts = () => docs.flatMap((d) => comments(d).flatMap(talk));
+const noOf = (m) => Number(/^AI #(\d+)$/.exec(m.author)?.[1] || 0);
+const whoIs = (m) => `${m.author}${BY && m.by === BY ? '（この会話）' : ''}`;
+function takeMe() {
+  const i = args.indexOf('--as'), want = i < 0 ? '' : args.splice(i, 2)[1] || '?', all = posts(), next = Math.max(0, ...all.map(noOf)) + 1;
+  if (BY) return { author: all.find((m) => m.by === BY && noOf(m))?.author || `AI #${next}`, by: BY };
+  if (want === 'new') return { author: `AI #${next}`, fresh: next };
+  const no = Number(want.replace(/^#/, ''));
+  if (no && all.some((m) => noOf(m) === no && !m.by)) return { author: `AI #${no}` };
+  return fail(`投稿していません。${want ? `「--as ${want}」は使えません。` : ''}どの会話からの投稿かを区別するため、末尾に番号を付けて、もう一度実行してください。
+  この会話で初めての投稿：--as new（番号が決まり、表示される）
+  2 回目から：--as <この会話で表示された番号>
+ほかの会話の番号は使わないでください。`);
+}
+const told = (me) => `（投稿者名：${me.author}${me.fresh ? `。この会話の次の投稿からは、末尾に --as ${me.fresh} を付けてください` : ''}）`;
+// 長いコメントを止める。返信を分けて書いても、直前に同じ会話が続けて書いた分（10 分以内）は合計で数える
+function checkSize(text, max, me, before = []) {
+  const k = before.findLastIndex((m) => m.author !== me.author || Date.now() - Date.parse(m.at) > 6e5), run = before.slice(k + 1).reduce((n, m) => n + size(m.text), 0), n = size(text) + run;
   if (n <= max) return;
   fail(`投稿していません。${n} 字あり、上限の ${max} 字を超えています${run ? `（直前に続けて書いた ${run} 字を含む）` : ''}。
 要点だけに短くしてください。分けて投稿しないでください。
@@ -254,7 +274,7 @@ const run = {
       const { at, head } = headOf(d, c), all = talk(c), m = all.at(-1);
       if ((c.resolved && !args.includes('all')) || (only && !only.has(at))) continue;
       n++;
-      console.log(`${head}\n  ${all.length}/${all.length} ${m.author}：${cut(m.text)}`);
+      console.log(`${head}\n  ${all.length}/${all.length} ${whoIs(m)}：${cut(m.text)}`);
     }
     console.log(n ? '\n「3/3」は、3 件のやりとりの 3 件目（最新）。続きや前のやりとりは doc thread <コメントの id> [範囲]' : 'コメントなし');
   },
@@ -268,33 +288,33 @@ const run = {
       if (want && want !== 'all' && !m) fail('範囲は、3、1-3、all のどれかで指定してください');
       const a = want === 'all' ? 1 : m ? Number(m[1]) : n, z = want === 'all' ? n : m ? Math.min(Number(m[2] ?? m[1]), n) : n;
       if (a < 1 || a > z) fail(`このコメントのやりとりは ${n} 件です（1〜${n} で指定）`);
-      console.log(`${headOf(d, c).head}\n${all.slice(a - 1, z).map((x, i) => `  ${a + i}/${n} ${x.author}（${(x.at || '').slice(0, 10)}）：${x.text}`).join('\n')}`);
+      console.log(`${headOf(d, c).head}\n${all.slice(a - 1, z).map((x, i) => `  ${a + i}/${n} ${whoIs(x)}（${(x.at || '').slice(0, 10)}）：${x.text}`).join('\n')}`);
       if (a > 1) console.log(`\n1 つ前：doc thread ${cid} ${a - 1}${a > 2 ? `　最初：doc thread ${cid} 1` : ''}`);
       return;
     }
     fail('そのコメントは見つかりません');
   },
   comment() {
-    const max = takeMax(), [id, quote, text] = args, { d, i, b } = locate(id);
+    const max = takeMax(), me = takeMe(), [id, quote, text] = args, { d, i, b } = locate(id);
     if (!text) fail(USAGE);
-    checkSize(text, max);
+    checkSize(text, max, me);
     const cid = newId('c'), val = markQuote(b.val, quote, cid);
     if (!val) fail('対象の語句が、この段落の中に見つかりません。本文にあるとおりに書いてください（引用番号は含めない）');
     d.blocks[i].val = val;
     write(d);
-    saveComments(d, [...comments(d), { id: cid, author: 'AI', at: new Date().toISOString(), text, replies: [] }]);
-    console.log(`コメント追加：(${cid})`);
+    saveComments(d, [...comments(d), { id: cid, author: me.author, by: me.by, at: new Date().toISOString(), text, replies: [] }]);
+    console.log(`コメント追加：(${cid})${told(me)}`);
   },
   reply() {
-    const max = takeMax(), [cid, text] = args;
+    const max = takeMax(), me = takeMe(), [cid, text] = args;
     if (!text) fail(USAGE);
     for (const d of docs) {
       const list = comments(d), c = list.find((x) => x.id === cid);
       if (!c) continue;
-      checkSize(text, max, talk(c));
-      (c.replies ||= []).push({ id: newId('c'), author: 'AI', at: new Date().toISOString(), text });
+      checkSize(text, max, me, talk(c));
+      (c.replies ||= []).push({ id: newId('c'), author: me.author, by: me.by, at: new Date().toISOString(), text });
       saveComments(d, list);
-      console.log('返信追加');
+      console.log(`返信追加${told(me)}`);
       return;
     }
     fail('そのコメントは見つかりません');

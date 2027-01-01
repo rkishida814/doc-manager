@@ -10,6 +10,7 @@ import { unitsOf } from '../src/core/text.js';
 import { guideFiles, RUN, LIMIT } from '../src/core/guide.js';
 import { addDays, dayKey } from '../src/core/points.js';
 import { describe } from '../src/core/changes.js';
+import { TOPIC, HUB_TOPIC, HUB_DIR, formatProjectId, hubSlugsFromTree } from '../src/core/repo.js';
 import { modelOf } from './model.js';
 
 const USAGE = `doc は「${RUN}」の略
@@ -77,34 +78,49 @@ function remember() {
 const OURS = ['project.json', 'library.json', 'docs', 'comments', 'points'];
 if (!cmd || cmd === 'help') { console.log(USAGE); process.exit(0); }
 
-// GitHub にある自分のプロジェクトを、題名で探す
+// GitHub にある自分のプロジェクトを、題名で探す（個別リポジトリとまとめリポジトリの両方）
 async function projects() {
-  const { api } = await login(), repos = [];
+  const { api } = await login(), all = [];
   for (let page = 1; ; page++) {
     const l = await (await api(`/user/repos?per_page=100&sort=pushed&page=${page}`)).json();
-    repos.push(...l.filter((r) => r.topics?.includes('doc-manager')).map((r) => r.full_name));
+    all.push(...l);
     if (l.length < 100) break;
   }
-  return Promise.all(repos.map(async (repo) => {
-    const r = await api(`/repos/${repo}/contents/project.json`, 'application/vnd.github.raw+json');
-    return { repo, title: (r.ok ? parseJSON(await r.text(), {}).title : '') || repo.split('/')[1] };
+  const solo = await Promise.all(all.filter((r) => r.topics?.includes(TOPIC)).map(async (r) => {
+    const res = await api(`/repos/${r.full_name}/contents/project.json`, 'application/vnd.github.raw+json');
+    return { id: r.full_name, repo: r.full_name, slug: '', title: (res.ok ? parseJSON(await res.text(), {}).title : '') || r.name };
   }));
+  const hubs = (await Promise.all(all.filter((r) => r.topics?.includes(HUB_TOPIC)).map(async (r) => {
+    try {
+      const branch = r.default_branch || (await (await api(`/repos/${r.full_name}`)).json()).default_branch;
+      const head = (await (await api(`/repos/${r.full_name}/git/ref/heads/${branch}`)).json()).object.sha;
+      const tree = await (await api(`/repos/${r.full_name}/git/trees/${head}?recursive=1`)).json();
+      return Promise.all(hubSlugsFromTree(tree.tree).map(async (slug) => {
+        const res = await api(`/repos/${r.full_name}/contents/${HUB_DIR}/${slug}/project.json`, 'application/vnd.github.raw+json');
+        return { id: formatProjectId(r.full_name, slug), repo: r.full_name, slug, title: (res.ok ? parseJSON(await res.text(), {}).title : '') || slug };
+      }));
+    } catch { return []; }
+  }))).flat();
+  return [...solo, ...hubs];
 }
-const showList = (l) => l.map((x) => `  ${x.title}（${x.repo}）`).join('\n');
+const showList = (l) => l.map((x) => `  ${x.title}（${x.id}）`).join('\n');
 if (cmd === 'list') { const l = await projects(); console.log(l.length ? showList(l) : 'プロジェクトなし'); process.exit(0); }
 if (cmd === 'open') {
   const q = args.join(' ').normalize('NFKC').trim().toLowerCase(), l = await projects(), key = (s) => s.normalize('NFKC').toLowerCase();
   if (!q) fail(`題名を指定してください\n${showList(l)}`);
-  const same = l.filter((x) => [x.title, x.repo, x.repo.split('/')[1]].some((s) => key(s) === q)), hit = same.length ? same : l.filter((x) => key(x.title).includes(q));
-  if (hit.length !== 1) fail(`${hit.length ? `「${args.join(' ')}」に当てはまるプロジェクトが複数あります。doc open <所有者/名前> で指定してください` : `「${args.join(' ')}」というプロジェクトはありません`}\n${showList(hit.length ? hit : l)}`);
-  const [{ repo, title }] = hit, here = path.resolve(repo.split('/')[1]);
+  const same = l.filter((x) => [x.id, x.title, x.repo, x.repo.split('/')[1], x.slug].filter(Boolean).some((s) => key(s) === q)), hit = same.length ? same : l.filter((x) => key(x.title).includes(q));
+  if (hit.length !== 1) fail(`${hit.length ? `「${args.join(' ')}」に当てはまるプロジェクトが複数あります。doc open <ID> で指定してください` : `「${args.join(' ')}」というプロジェクトはありません`}\n${showList(hit.length ? hit : l)}`);
+  const [{ repo, slug, title }] = hit, here = path.resolve(repo.split('/')[1]);
   const isRepo = (d) => quiet('git', ['-C', d, 'remote', 'get-url', 'origin']).replace(/\.git$/, '').toLowerCase().endsWith(`/${repo.toLowerCase()}`);
-  const dir = into || existsSync(here) ? here : folders().find(isRepo) || here; // 別の場所に取得済みなら、それを使う
-  const git = (...a) => execFileSync('git', ['-C', dir, ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] });
-  if (existsSync(dir)) {
-    if (!isRepo(dir)) fail(`同じ名前の別のフォルダがあります。別の場所で実行してください：${dir}`);
-    try { git(...AUTH, 'pull', '--ff-only', '-q'); } catch { fail(`最新にできませんでした。保存していない変更がないか、git status で確かめてください：${dir}`); }
-  } else try { execFileSync('git', [...AUTH, 'clone', '-q', `https://github.com/${repo}.git`, dir], { stdio: ['ignore', 'ignore', 'inherit'] }); } catch { fail(`取得できませんでした：${repo}`); }
+  const savedRoot = folders().map((d) => quiet('git', ['-C', d, 'rev-parse', '--show-toplevel']) || d).find(isRepo);
+  const repoDir = into || existsSync(here) ? here : savedRoot || here; // 別の場所に取得済みなら、それを使う
+  const git = (...a) => execFileSync('git', ['-C', repoDir, ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] });
+  if (existsSync(repoDir)) {
+    if (!isRepo(repoDir)) fail(`同じ名前の別のフォルダがあります。別の場所で実行してください：${repoDir}`);
+    try { git(...AUTH, 'pull', '--ff-only', '-q'); } catch { fail(`最新にできませんでした。保存していない変更がないか、git status で確かめてください：${repoDir}`); }
+  } else try { execFileSync('git', [...AUTH, 'clone', '-q', `https://github.com/${repo}.git`, repoDir], { stdio: ['ignore', 'ignore', 'inherit'] }); } catch { fail(`取得できませんでした：${repo}`); }
+  const dir = slug ? path.join(repoDir, HUB_DIR, slug) : repoDir;
+  if (!existsSync(path.join(dir, 'project.json'))) fail(`プロジェクトのフォルダが見つかりません：${dir}`);
   console.log(`${title} を開きました。フォルダ：${dir}\n以後のコマンドは、どのフォルダからでも実行できます（cd などは不要）。保存：${RUN} save\n`);
   process.chdir(dir);
   cmd = 'outline';
@@ -167,7 +183,7 @@ const saveComments = (d, list) => { mkdirSync('comments', { recursive: true }); 
 
 // 保存の記録。コマンドに説明を書かずに済むよう、前の保存との違いから作る（コマンドが毎回同じなら、AI のアプリでの実行の許可が一度で済む）
 function summary() {
-  const old = (p) => quiet('git', ['show', `HEAD:${p}`], { maxBuffer: 5e7 }), now = (p) => (existsSync(p) ? readFileSync(p, 'utf8').trim() : '');
+  const old = (p) => quiet('git', ['show', `HEAD:./${p}`], { maxBuffer: 5e7 }), now = (p) => (existsSync(p) ? readFileSync(p, 'utf8').trim() : '');
   return `AI：${describe(old, now, docs)}`;
 }
 

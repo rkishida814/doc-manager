@@ -275,4 +275,45 @@ test('既存のプロジェクトにも、保存のときに AI 向けの説明�
   const now = (await S.store.open(id)).files;
   assert.match(now.get('AGENTS.md'), /npx --yes/); assert.match(now.get('CLAUDE.md'), /@AGENTS\.md/); assert.match(now.get('README.md'), /# 旧/);
 });
+test('アプリ内蔵の AI レビュー・AI に返信・AI で確認が画面からそのまま動く', async () => {
+  const origFetch = globalThis.fetch;
+  try {
+    w.localStorage.setItem('dm_ai', JSON.stringify({ provider: 'gemini', model: 'gemini-2.5-flash', apiKey: 'test-key' }));
+    globalThis.fetch = async (url, init = {}) => {
+      if (String(url) === '/api/ai/status') return new Response(JSON.stringify({ available: false, local: false }), { headers: { 'content-type': 'application/json' } });
+      if (String(url) === '/api/ai') {
+        const b = JSON.parse(String(init.body));
+        const text = b.action === 'review' ? '表現をより具体的にしてください。' : '修正方針は妥当です。';
+        return new Response(JSON.stringify({ text, model: 'gemini-2.5-flash', provider: 'gemini' }), { headers: { 'content-type': 'application/json' } });
+      }
+      return new Response('{}', { status: 404 });
+    };
+    const e = A.ed(), v = e.view;
+    v.dispatch(v.state.tr.setSelection(TextSelection.atEnd(v.state.doc)));
+    type(' Builtin AI target sentence.');
+    select('Builtin AI');
+    await wait();
+    click('詳細', $('.tools'));
+    click('AI レビュー', $('.tools'));
+    await wait(60);
+    const list = S.p.comments.get(S.cur);
+    const reviewed = list.find((c) => c.text === '表現をより具体的にしてください。');
+    assert.ok(reviewed);
+    assert.equal(reviewed.model, 'gemini-2.5-flash');
+    assert.match(reviewed.author, /^AI #/);
+
+    // 人間が返信したあと、「AI で確認」で自動返信が返る
+    const card = $(`#t-${reviewed.id}`);
+    card.querySelector('textarea').value = '修正しました、確認お願いします';
+    click('返信', card);
+    await wait(30);
+    click('AI で確認', $('.side-ai'));
+    await wait(60);
+    assert.equal(reviewed.replies.at(-1).text, '修正方針は妥当です。');
+    assert.equal(reviewed.replies.at(-1).model, 'gemini-2.5-flash');
+  } finally {
+    globalThis.fetch = origFetch;
+    w.localStorage.removeItem('dm_ai');
+  }
+});
 test('途中で、隠れた失敗が起きていない', () => { assert.deepEqual(errors.map(String), []); dom.window.close(); setTimeout(() => process.exit(process.exitCode || 0), 50).unref(); });

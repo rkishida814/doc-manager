@@ -103,7 +103,16 @@ test('選択パネル・見出し・コメント・返信・対応付け・AI', 
   await wait(); click('AI', $('.tools')); await wait();
   assert.match(copied, /# 目次\n（空の見出し）\n  The scaffold/);
   assert.match(hover('toc').textContent, /The scaffold.*本文タイトルセクション/s);
-  assert.match(hover('refs').textContent, /図 0.*参考文献 0/s);
+  assert.match(hover('refs').textContent, /登録なし/); assert.equal($$('.cat').length, 0); // 分類は、ユーザーが決める
+  const rm = S.p.meta, answer = async (...v) => { await wait(); const f = $$('dialog input, dialog select'); v.forEach((x, i) => { if (x !== null) f[i].value = x; }); $('dialog form').dispatchEvent(new w.Event('submit', { cancelable: true, bubbles: true })); await wait(); }, press = (t) => $(`.pop [aria-label="${t}"]`).click(), cat = (n) => rm.cats.find((c) => c.name === n);
+  rm.cats.push({ id: 'fig', name: '図', parent: null }); hover('toc'); hover('refs'); assert.equal($$('.cat').length, 0); rm.cats.pop(); // 以前の版が入れた分類
+  click('分類', $('.pop')); await answer('先行研究', ''); click('分類', $('.pop')); await answer('骨補填材', cat('先行研究').id);
+  click('共有リンク', $('.pop')); await answer('総説', 'https://example.com/a', cat('骨補填材').id, '');
+  assert.match($('.pop').textContent, /先行研究 0[^]*骨補填材 1[^]*総説/);
+  press('分類「骨補填材」の変更'); await answer('材料', null); assert.equal(rm.refs.at(-1).cat, cat('材料').id);
+  press('分類「材料」を削除'); assert.equal(rm.refs.at(-1).cat, cat('先行研究').id);
+  press('総説 の名前・分類の変更'); await answer(null, '', '読む予定'); assert.equal(rm.refs.at(-1).cat, cat('読む予定').id);
+  press('総説 を一覧から削除'); press('分類「先行研究」を削除'); press('分類「読む予定」を削除'); assert.deepEqual([rm.cats, rm.refs], [[], []]);
   assert.match(hover('read').textContent, /500 文字／分/s);
   assert.match(hover('format').textContent, /文書全体.*Times New Roman/s);
   A.startReading(); assert.ok(S.reader); w.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape' })); assert.equal(S.reader, null);

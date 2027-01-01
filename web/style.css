@@ -119,7 +119,8 @@ del { color: #c00000; opacity: .6; }
 .item { display: block; width: 100%; text-align: left; border-color: transparent; padding: 5px 8px; border-radius: 6px; background: none; }
 .item.on { background: #eceef1; color: inherit; border-color: transparent; }
 .item small { display: block; }
-.refrow { display: flex; align-items: center; } .refrow .item { flex: 1; min-width: 0; overflow-wrap: anywhere; } .cat.over { background: var(--hover); }
+.refrow { display: flex; align-items: center; } .refrow .item { flex: 1; min-width: 0; overflow-wrap: anywhere; } .cat > button.plain, .refrow > button.plain { opacity: 0; } :is(.cat, .refrow):is(:hover, :focus-within) > button.plain { opacity: 1; } :is(.cat, .refrow) > button.plain svg { width: 14px; height: 14px; vertical-align: -2px; } .cat > button.plain { padding: 0 5px; }
+.cat.over { background: var(--hover); }
 :is(.pop, .tb-para) .line { display: grid; grid-template-columns: 6.5em 1fr; align-items: center; gap: 6px; margin: 6px 0; font-size: 13px; }
 :is(.pop, .tb-para) .line select { height: 28px; padding: 0 4px; max-width: 100%; min-width: 0; } .pop .line > select { width: 100%; }
 .unit { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); font-size: 12px; } input[type=number] { border: 1px solid var(--line); border-radius: 5px; padding: 0 2px 0 6px; height: 28px; width: 5em; background: #fff; color: var(--text); }

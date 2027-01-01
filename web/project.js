@@ -15,7 +15,7 @@ const EMPTY = () => `<p id="${newId()}"></p>\n`;
 
 export function newProjectFiles(title) {
   const docs = [{ id: 'manuscript', title: '原稿', style: STYLE }];
-  const p = { title, docs, cats: [{ id: 'fig', name: '図', parent: null }, { id: 'pdf', name: '参考文献', parent: null }], refs: [] };
+  const p = { title, docs, cats: [], refs: [] };
   return new Map([
     ['project.json', `${JSON.stringify(p, null, 1)}\n`], ['library.json', '[]\n'], ...guideFiles(title, () => undefined),
     ['docs/manuscript.html', `<h1 id="${newId()}"></h1>\n${EMPTY()}`], ['comments/manuscript.json', '[]\n'],

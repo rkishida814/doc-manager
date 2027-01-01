@@ -401,45 +401,65 @@ async function editLevels() {
 const cmd = (c) => { const v = ed().view; c(v.state, v.dispatch, v); v.focus(); };
 
 /* ---------- 左上：参考資料 ---------- */
+// 分類は、すべてユーザーが決める。以前の版が自動で入れた分類は、使われていなければ表示しない
+const AUTO_CATS = { fig: '図', pdf: '参考文献' };
+const catsOf = (m) => m.cats.filter((c) => AUTO_CATS[c.id] !== c.name || m.refs.some((r) => r.cat === c.id) || m.cats.some((x) => x.parent === c.id));
 function refsPanel(box) {
   const m = S.p.meta, pid = S.p.id;
   const done = () => { S.p.draftSoon(); status(); box.redraw(); };
   const row = (r) => h('div.refrow', { draggable: true, ondragstart: (e) => e.dataTransfer.setData('text/x-ref', r.id) },
     h('button.item', { onclick: guard(() => openRef(r)) }, r.name, h('small', {}, r.url ? 'クラウド' : r.file)),
+    h('button.plain', { title: '名前・分類の変更', 'aria-label': `${r.name} の名前・分類の変更`, onclick: () => editRef(r) }, icon(ICONS.pen)),
     h('button.plain', { title: '一覧から削除（ファイル自体は残存）', 'aria-label': `${r.name} を一覧から削除`, onclick: () => { m.refs = m.refs.filter((x) => x.id !== r.id); done(); } }, '×'));
   const drop = (cid) => ({
     ondragover: (e) => { e.preventDefault(); e.currentTarget.classList.add('over'); },
     ondragleave: (e) => e.currentTarget.classList.remove('over'),
     ondrop: (e) => { e.preventDefault(); const r = m.refs.find((x) => x.id === e.dataTransfer.getData('text/x-ref')); if (r) { r.cat = cid; done(); } },
   });
-  const tree = (parent) => m.cats.filter((c) => (c.parent || null) === parent).map((c) => {
+  const cats = catsOf(m), tree = (parent) => cats.filter((c) => (c.parent || null) === parent).map((c) => {
     const here = m.refs.filter((r) => r.cat === c.id);
-    return h('details', { open: true }, h('summary.cat', drop(c.id), c.name, h('small', {}, ` ${here.length}`)), h('div', { style: 'padding-left:14px' }, tree(c.id), here.map(row)));
+    return h('details', { open: true }, h('summary.cat', drop(c.id), c.name, h('small', {}, ` ${here.length}`),
+      h('button.plain', { title: '分類の名前・階層の変更', 'aria-label': `分類「${c.name}」の変更`, onclick: () => editCat(c) }, icon(ICONS.pen)),
+      h('button.plain', { title: '分類を削除（中の資料と下位の分類は、ひとつ上へ移動）', 'aria-label': `分類「${c.name}」を削除`, onclick: () => removeCat(c) }, '×')), h('div', { style: 'padding-left:14px' }, tree(c.id), here.map(row)));
   });
-  const opts = [['', '（なし）'], ...m.cats.map((c) => [c.id, c.name])];
+  // 選択肢は、上位の分類の名前も付けて示す。without の分類と、その下位は除く
+  const optsOf = (without) => { const list = (p, path) => cats.filter((c) => (c.parent || null) === p && c !== without).flatMap((c) => [[c.id, path + c.name], ...list(c.id, `${path}${c.name} / `)]); return [['', '（なし）'], ...list(null, '')]; };
+  const catFields = (value) => [cats.length && { label: '分類', options: optsOf(), value }, { label: cats.length ? '新しい分類を作る場合の名前' : '分類（任意）' }].filter(Boolean);
+  const pickCat = (v) => { // catFields の答え → 分類の id
+    const name = v.at(-1), parent = null;
+    if (!name) return (v.length > 1 && v.at(-2)) || null;
+    const same = cats.find((c) => c.name === name && !c.parent);
+    if (same) return same.id;
+    const c = { id: newId('k'), name, parent };
+    m.cats.push(c);
+    return c.id;
+  };
+  const editRef = guard(async (r) => { const v = await ask('名前・分類の変更', [{ label: '名前', value: r.name }, ...catFields(r.cat || '')]); if (v) { if (v[0]) r.name = v[0]; r.cat = pickCat(v.slice(1)); done(); } });
+  const editCat = guard(async (c) => { const v = await ask('分類の変更', [{ label: '名前', value: c.name }, { label: '上位の分類', options: optsOf(c), value: c.parent || '' }]); if (v) { if (v[0]) c.name = v[0]; c.parent = v[1] || null; done(); } });
+  const removeCat = (c) => { for (const r of m.refs) if (r.cat === c.id) r.cat = c.parent || null; for (const x of m.cats) if (x.parent === c.id) x.parent = c.parent || null; m.cats = m.cats.filter((x) => x !== c); done(); };
   const add = (list) => { m.refs.push(...list); S.p.count('refs', list.length); done(); };
   const addFiles = guard(async () => {
     if (!files.canLink()) throw new Error('この PC のファイルへのリンクは、Chrome か Edge のみ対応');
     const hs = await window.showOpenFilePicker({ multiple: true });
-    const v = await ask('分類の選択', [{ label: '分類', options: opts }]);
+    const v = await ask('分類の選択', catFields(), '追加');
     if (!v) return;
-    const list = hs.map((x) => ({ id: newId('r'), name: x.name.replace(/\.[^.]+$/, ''), file: x.name, cat: v[0] || null }));
+    const cat = pickCat(v), list = hs.map((x) => ({ id: newId('r'), name: x.name.replace(/\.[^.]+$/, ''), file: x.name, cat }));
     await Promise.all(list.map((r, i) => files.link(pid, r.id, hs[i])));
     add(list);
   });
   const addURL = guard(async () => {
-    const v = await ask('クラウドの共有リンク', [{ label: '名前' }, { label: 'リンク（https://…）' }, { label: '分類', options: opts }]);
+    const v = await ask('クラウドの共有リンク', [{ label: '名前' }, { label: 'リンク（https://…）' }, ...catFields()], '追加');
     if (!v) return;
     if (!/^https?:\/\//.test(v[1])) throw new Error('リンクは https:// で始まる形式のみ');
-    add([{ id: newId('r'), name: v[0] || v[1], url: v[1], cat: v[2] || null }]);
+    add([{ id: newId('r'), name: v[0] || v[1], url: v[1], cat: pickCat(v.slice(2)) }]);
   });
   const addCat = guard(async () => {
-    const v = await ask('分類を追加', [{ label: '名前' }, { label: '上位の分類', options: opts }], '追加');
+    const v = await ask('分類を追加', [{ label: '名前' }, { label: '上位の分類', options: optsOf() }], '追加');
     if (v?.[0]) { m.cats.push({ id: newId('k'), name: v[0], parent: v[1] || null }); done(); }
   });
   const addFolder = guard(async () => toast(`検索フォルダに「${await files.addFolder(pid)}」を登録`));
   return [
-    h('h3', {}, '参考資料'), tree(null), m.refs.filter((r) => !m.cats.some((c) => c.id === r.cat)).map(row),
+    h('h3', {}, '参考資料'), tree(null), m.refs.filter((r) => !cats.some((c) => c.id === r.cat)).map(row), !cats.length && !m.refs.length && h('p.note', {}, '登録なし'),
     h('h3', {}, '追加'),
     h('div.row', {}, h('button', { onclick: addFiles }, 'この PC のファイル'), h('button', { onclick: addURL }, '共有リンク'), h('button', { onclick: addCat }, '分類'),
       files.canLink() && h('button', { title: '共同編集者が追加した資料を、同名ファイルで検索するフォルダ', onclick: addFolder }, '検索フォルダを登録')),

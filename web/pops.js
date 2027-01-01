@@ -9,9 +9,9 @@ const CLOSE = 120; // パネルから離れて消すまで（ミリ秒）。角�
 const FIRST = 200, SWITCH = 80; // ボタンに乗せてからパネルを出すまで（ミリ秒）。最初の 1 枚は、通り過ぎただけでは出さない
 const GAP = 14, SIZE = 28;
 
-// host: アイコンを置く要素、area(): 出してよい範囲の要素、avoid(): 重ねない要素、
-// defs: [{ icon, title, side: -1 左 | 1 右, below, bar?: 要素（アイコンの隣に開く。そのときボタンは、アイコンの下に縦に並ぶ）, onopen?, items: [{ name, title, icon, panel?(box), click? }] }]
-export function createPops(host, { area, avoid, defs }) {
+// host: アイコンを置く要素、areas(): 出してよい範囲 [{ el, name?, skip: この上では出さない要素 }]、avoid(): 重ねない要素、
+// defs: [{ area?: 出す範囲の name, icon, title, side: -1 左 | 1 右, below, bar?: 要素（アイコンの隣に開く。そのときボタンは、アイコンの下に縦に並ぶ）, onopen?, items: [{ name, title, icon, panel?(box), click? }] }]
+export function createPops(host, { areas, avoid, defs }) {
   const off = new window.AbortController(), on = (t, k, f, o) => t.addEventListener(k, f, { signal: off.signal, ...o });
   let last = null, target = null, ready = false, folded = false, dragging = false, waiting, closing, switching;
   const items = new Map();
@@ -114,12 +114,13 @@ export function createPops(host, { area, avoid, defs }) {
 
   // 置き場所は、アイコンの大きさだけで決める。その角に入らない・重なるなら、同じ側の真横・反対の上下、反対側、の順に探す
   function show(X, Y) {
-    const a = area();
-    if (!a?.contains(target) || target.closest('cite') || document.querySelector('dialog[open]')) return;
-    const fr = a.getBoundingClientRect(), taken = avoid().filter(Boolean).map((e) => e.getBoundingClientRect()).filter((r) => r.width);
+    const a = areas().find((x) => x.el?.contains(target));
+    if (!a || target.closest(a.skip) || document.querySelector('dialog[open]')) return;
+    const fr = a.el.getBoundingClientRect(), taken = avoid().filter(Boolean).map((e) => e.getBoundingClientRect()).filter((r) => r.width);
     taken.push({ left: X - 4, right: X + 4, top: Y - 4, bottom: Y + 4 });
     const hit = (b) => taken.some((r) => b.left < r.right && r.left < b.right && b.top < r.bottom && r.top < b.bottom);
     for (const p of pops) {
+      if (p.d.area !== a.name) continue;
       const tops = [Y - GAP - SIZE, Y - SIZE / 2, Y + GAP], { side } = p.d;
       if (p.d.below) tops.reverse();
       const spots = [0, 1, 2, 3].flatMap((n) => [[side, n], [-side, n]]).flatMap(([sd, n]) => {

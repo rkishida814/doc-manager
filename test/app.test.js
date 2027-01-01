@@ -121,6 +121,23 @@ test('コメントの対象を消して書き直しても、コメントが残�
   e.removeMark('comment', 'cz'); assert.equal(marked(), ''); type('Y'); assert.equal(marked(), ''); // コメントの削除では、付け直さない
   S.p.removeDoc(id); A.show('manuscript');
 });
+test('コメントの番号・順次移動・折りたたみ・欄の幅', () => {
+  const id = S.cur, was = S.p.comments.get(id), e = A.ed(), v = e.view, c = (k, more) => ({ id: k, author: 'AI', at: '', text: `文${k}`, replies: [], ...more });
+  v.dispatch(v.state.tr.setSelection(TextSelection.atEnd(v.state.doc))); type('QWER');
+  S.p.comments.set(id, [c('n3'), c('n1', { replies: [{ id: 'r1', author: 'B', at: '', text: '途中' }, { id: 'r2', author: 'B', at: '', text: '最新' }] }), c('n2', { resolved: true })]);
+  for (const [t, k] of [['Q', 'n1'], ['W', 'n2'], ['E', 'n3']]) { select(t); const { from, to } = v.state.selection; e.addMark('comment', k, from, to); }
+  A.setSide(''); A.setSide('comments');
+  assert.deepEqual($$('.side .thread').map((t) => `${t.querySelector('.t-no').textContent}${t.id}`), ['1t-n1', '2t-n2', '3t-n3']);
+  assert.match($('#t-n1 .past').textContent, /文n1.*途中/s); assert.doesNotMatch($('#t-n1 .past').textContent, /最新/);
+  click('過去のコメント 2 件', $('#t-n1')); assert.ok($('#t-n1.open-past'));
+  click('解決済み', $('#t-n2')); assert.ok($('#t-n2.open-done'));
+  hover('comment'); const at = () => $('.comnav span').textContent, cur = () => $('.thread.cur')?.id;
+  assert.equal(at(), '– / 2'); click('次へ', $('.comnav')); assert.equal(cur(), 't-n1'); click('次へ', $('.comnav')); assert.equal(cur(), 't-n3'); assert.equal(at(), '2 / 2');
+  click('前へ', $('.comnav')); assert.equal(cur(), 't-n1');
+  const g = $('.side-grip'); g.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'ArrowLeft' })); assert.equal(w.localStorage.sideW, '340'); g.dispatchEvent(new w.Event('dblclick')); assert.equal(w.localStorage.sideW, '320');
+  for (const k of ['n1', 'n2', 'n3']) e.removeMark('comment', k);
+  S.p.comments.set(id, was);
+});
 test('文献の引用と番号、文献リスト', async () => {
   S.p.library.set('x1', { id: 'x1', title: 'Alpha', issued: { 'date-parts': [[2020]] } });
   select('air');

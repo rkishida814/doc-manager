@@ -21,7 +21,7 @@ import { RULES, dayKey, dayPoints, addDays } from '../src/core/points.js';
 const app = document.getElementById('app');
 const S = {
   me: null, store: null, p: null, eds: new Map(), cur: null, log: null, hist: null, reader: null, linking: null, diff: false, prior: new Map(),
-  zoom: +(localStorage.zoom || 1), speed: +(localStorage.speed || 500), side: localStorage.side ?? (localStorage.comments === '0' ? '' : 'comments'),
+  zoom: +(localStorage.zoom || 1), speed: +(localStorage.speed || 500), sideW: +(localStorage.sideW || 320), sideZ: +(localStorage.sideZ || 1), com: null, side: localStorage.side ?? (localStorage.comments === '0' ? '' : 'comments'),
 };
 const pt = (n) => `${n.toLocaleString()} pt`;
 const icon = (d) => {
@@ -143,6 +143,7 @@ function build() {
     stage: h('div.stage'), saving: h('div.saving', { hidden: true, role: 'status' }, h('span.spin'), '保存中…'), box: h('aside.side'), sideTabs: h('div.side-tabs'), toc: h('div.side-toc'), side: h('div.side-comments'), viewer: h('aside.viewer', { hidden: true }), banner: h('div.banner', { hidden: true }), tools: h('div.tools'),
   };
   ui.box.append(ui.sideTabs, ui.toc, ui.side);
+  ui.grip = sideGrip();
   ui.ruler = createRuler({
     area: () => S.eds.get(S.cur)?.el,
     target: () => {
@@ -153,21 +154,24 @@ function build() {
     },
     apply: (o) => setPicked(formatCtx(), o),
   });
-  ui.stage.append(ui.banner, ui.box, ui.viewer, ui.ruler.el);
+  ui.stage.append(ui.banner, ui.grip, ui.box, ui.viewer, ui.ruler.el);
   app.replaceChildren(h('div.work', {}, h('header', {},
     h('button.plain', { onclick: () => { location.hash = ''; } }, '← プロジェクト'), h('b', {}, S.p.meta.title), ui.tabs, h('button.plain', { onclick: guard(addDoc), title: '文書を追加', 'aria-label': '文書を追加' }, '＋'),
     h('button', { onclick: guard(importWord) }, 'Word 読み込み'), h('button', { onclick: guard(exportWord) }, 'Word 書き出し'), ui.status, ui.points), ui.stage, ui.tools, ui.saving));
   watchMouse(ui.stage);
-  const zoom = zoomBar();
+  setSideWidth(S.sideW);
+  setSideZoom(S.sideZ);
+  const zoom = zoomBar(() => S.zoom, setZoom), sideZoom = zoomBar(() => S.sideZ, setSideZoom);
   pops = createPops(app.firstChild, {
-    area: () => (S.hist || S.eds.get(S.cur))?.el, avoid: () => [ui.tools, ui.banner.hidden ? null : ui.banner, document.querySelector('.linkpop')],
+    areas: () => [{ el: (S.hist || S.eds.get(S.cur))?.el, skip: 'cite' }, { name: 'side', el: S.side === 'comments' ? ui.box : null, skip: 'button,textarea' }], avoid: () => [ui.tools, ui.banner.hidden ? null : ui.banner, document.querySelector('.linkpop')],
     defs: [
       { side: -1, below: false, icon: icon(ICONS.toc), title: '目次・参考資料', items: [
         { name: 'toc', title: '目次', icon: icon(ICONS.toc), panel: tocPanel, click: () => setSide(S.side === 'toc' ? '' : 'toc') }, { name: 'refs', title: '参考資料', icon: icon(ICONS.refs), panel: refsPanel }] },
       { side: 1, below: false, icon: icon(ICONS.save), title: '保存・版・コメント', items: [
-        { name: 'save', title: '保存・版', icon: icon(ICONS.save), panel: savePanel }, { name: 'comment', title: 'コメントの表示／非表示', icon: icon(ICONS.comment), click: () => setComments(S.side !== 'comments') }] },
+        { name: 'save', title: '保存・版', icon: icon(ICONS.save), panel: savePanel }, { name: 'comment', title: 'コメント', icon: icon(ICONS.comment), panel: commentPanel, click: () => setComments(S.side !== 'comments') }] },
       { side: 1, below: true, icon: icon(ICONS.zoom), title: '拡大・縮小', bar: zoom.el, onopen: zoom.sync, items: [
         { name: 'format', title: '書式', icon: icon(ICONS.format), panel: formatPanel }, { name: 'read', title: '原稿確認', icon: icon(ICONS.read), panel: readPanel, click: () => (S.reader ? stopReading() : startReading()) }] },
+      { area: 'side', side: 1, below: true, icon: icon(ICONS.zoom), title: 'コメント欄の拡大・縮小', bar: sideZoom.el, onopen: sideZoom.sync, items: [] },
     ],
   });
   setSide(S.side);
@@ -183,7 +187,7 @@ function show(id) {
   S.cur = id;
   if (!S.eds.has(id)) {
     const el = h('div.scroll'), did = (f) => () => { f(); return true; };
-    ui.stage.insertBefore(el, ui.box);
+    ui.stage.insertBefore(el, ui.grip);
     const e = new Editor(el, S.p.texts.get(id), {
       library: () => S.p.library, format: () => ({ style: styleOf(meta(id).style), levels: S.p.levels }), editable: () => !S.reader, onChange: () => { keepSpots(id); changed(); },
       spots: () => (S.p.comments.get(id) || []).filter((c) => c.spot).map((c) => ({ id: c.id, ...c.spot })), onSelect: () => { tocSoon(); ui.ruler.soon(); if (!mouse.down) placeTools(); },
@@ -515,7 +519,7 @@ async function openHistory(i) {
   const on = S.hist ? S.hist.on : true;
   if (S.hist) closeHistory();
   const el = h('div.scroll'), base = prev && parseDoc(old);
-  ui.stage.insertBefore(el, ui.box);
+  ui.stage.insertBefore(el, ui.grip);
   S.eds.get(doc).el.hidden = true;
   S.hist = { i, el, on, ed: new Editor(el, text, { library: () => p.library, format: () => ({ style: styleOf(meta(doc).style), levels: p.levels }), editable: () => false }) };
   applyStyle(el, meta().style);
@@ -546,21 +550,21 @@ function closeHistory() {
 }
 
 /* ---------- 右下：拡大・書式・原稿確認 ---------- */
-function zoomBar() {
+function zoomBar(get, set) {
   const out = h('button.plain.zp-val', { type: 'button', title: '100% に戻す', onclick: () => setZ(1) }), range = h('input', { type: 'range', min: 0, max: 1, step: 0.005, 'aria-label': '倍率', oninput: () => setZ(0.5 * 6 ** +range.value) }); // 50〜300%。同じ長さを動かせば同じ割合で変わる
-  const sync = () => { out.textContent = `${Math.round(S.zoom * 100)}%`; range.value = Math.log(S.zoom / 0.5) / Math.log(6); };
-  const setZ = (z) => {
-    // カーソルを止めた場所の文字が、動かないようにする
-    const x = S.hist || S.eds.get(S.cur), v = x.ed.view, at = pops.at(), pos = at && v.posAtCoords({ left: at.x, top: at.y })?.pos, was = pos === undefined || pos === null ? null : v.coordsAtPos(pos);
-    S.zoom = Math.round(z * 100) / 100;
-    localStorage.zoom = S.zoom;
-    [...S.eds.values(), S.hist].filter(Boolean).forEach((e) => e.el.style.setProperty('--z', S.zoom));
-    if (was) { const c = v.coordsAtPos(pos); x.el.scrollTop += c.top - was.top; x.el.scrollLeft += c.left - was.left; }
-    sync();
-    ui.ruler.soon();
-  };
+  const sync = () => { out.textContent = `${Math.round(get() * 100)}%`; range.value = Math.log(get() / 0.5) / Math.log(6); };
+  const setZ = (z) => { set(Math.round(z * 100) / 100); sync(); };
   sync();
   return { el: h('span.zp-zoom', {}, range, out), sync };
+}
+function setZoom(z) {
+  // カーソルを止めた場所の文字が、動かないようにする
+  const x = S.hist || S.eds.get(S.cur), v = x.ed.view, at = pops.at(), pos = at && v.posAtCoords({ left: at.x, top: at.y })?.pos, was = pos === undefined || pos === null ? null : v.coordsAtPos(pos);
+  S.zoom = z;
+  localStorage.zoom = S.zoom;
+  [...S.eds.values(), S.hist].filter(Boolean).forEach((e) => e.el.style.setProperty('--z', S.zoom));
+  if (was) { const c = v.coordsAtPos(pos); x.el.scrollTop += c.top - was.top; x.el.scrollLeft += c.left - was.left; }
+  ui.ruler.soon();
 }
 const formatState = { scope: 'doc' };
 const formatCtx = () => ({ ed, style: () => meta().style, setStyle: (o) => { meta().style = o; restyle(); changed(); }, levels: () => S.p.levels, icon: (k) => icon(ICONS[k]) });
@@ -716,7 +720,7 @@ document.addEventListener('mousedown', (e) => { if (e.target.closest?.('.tools')
 function setSide(name) {
   S.side = name;
   localStorage.side = name;
-  ui.box.hidden = !name;
+  ui.box.hidden = ui.grip.hidden = !name;
   ui.toc.hidden = name !== 'toc';
   ui.side.hidden = name !== 'comments';
   ui.sideTabs.replaceChildren(...[['toc', '目次'], ['comments', 'コメント']].map(([k, t]) => h('button', { class: k === name ? 'on' : '', onclick: () => setSide(k) }, t)),
@@ -752,12 +756,28 @@ function newComment() {
   ui.side.prepend(card);
   box.focus();
 }
+// 本文の順に並べ、番号を付ける。書き直しの途中でも、元の場所の順。対象の無いものは最後
+function threads() {
+  const at = ed().marksOf('comment'), lost = ed().lostSpots(), pos = (c) => (at.get(c.id) || lost.get(c.id))?.from ?? Infinity;
+  return (S.p.comments.get(S.cur) || []).map((c) => ({ c, pos: pos(c), gone: at.has(c.id) ? '' : lost.has(c.id) ? '対象の文章は削除済み。同じ場所に書くと、引き継ぎ' : '対象の文章は本文から削除済み' }))
+    .sort((a, b) => (a.pos === b.pos ? 0 : a.pos - b.pos)).map((x, i) => ({ ...x, no: i + 1 }));
+}
+// 折りたたみ。解決済みは 1 行に、返信のあるものは最新だけを出す。開いたものを覚えておく（書きかけの返信を消さないよう、描き直さずに切り替える）
+const unfolded = { done: new Set(), past: new Set() };
+function unfold(kind, id, on = !unfolded[kind].has(id)) {
+  unfolded[kind][on ? 'add' : 'delete'](id);
+  const t = document.getElementById(`t-${id}`);
+  t?.classList.toggle(`open-${kind}`, on);
+  t?.querySelector(`.fold-${kind}`)?.setAttribute('aria-expanded', String(on));
+}
 function drawComments() {
   // 書きかけのコメントや返信があるときは、描き直さない
   if (S.side !== 'comments' || !S.cur || !ed() || S.hist || [...ui.side.querySelectorAll('textarea')].some((t) => t.value || t === document.activeElement || t.closest('.new'))) return;
-  const doc = S.cur, list = S.p.comments.get(doc) || [], at = ed().marksOf('comment'), lost = ed().lostSpots();
+  const doc = S.cur, list = threads(), top = ui.box.scrollTop;
   const done = () => { S.p.draftSoon(); status(); drawComments(); };
-  const card = (c) => {
+  const fold = (kind, c, ...kids) => h(`button.plain.fold.fold-${kind}`, { 'aria-expanded': String(unfolded[kind].has(c.id)), onclick: () => unfold(kind, c.id) }, kids);
+  const say = (m) => h('div.say', {}, h('div.who', {}, `${m.author}　${when(m.at)}`), h('div.body', {}, m.text));
+  const card = ({ c, no, gone }) => {
     const box = h('textarea', { rows: 1, placeholder: keys('返信（⌘Enter で確定）'), onkeydown: (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) reply(); } });
     const reply = () => {
       const text = box.value.trim();
@@ -768,20 +788,71 @@ function drawComments() {
       box.blur();
       done();
     };
-    const mine = c.author === S.me.login || c.author === 'doc-manager';
-    return h('div.thread', { class: c.resolved ? 'done' : '', id: `t-${c.id}`, onclick: (e) => { const to = (ed().marksOf('comment').get(c.id) || ed().lostSpots().get(c.id))?.from; if (to !== undefined && !e.target.closest('button,textarea')) { ed().scrollTo(to, false); focusThread(c.id); } } },
-      h('div.who', {}, `${c.author}　${when(c.at)}${at.has(c.id) ? '' : lost.has(c.id) ? '　（対象の文章は削除済み。同じ場所に書くと、引き継ぎ）' : '　（対象の文章は本文から削除済み）'}`), h('div.body', {}, c.text),
-      (c.replies || []).map((r) => h('div.reply', {}, h('div.who', {}, `${r.author}　${when(r.at)}`), h('div.body', {}, r.text))), box,
-      h('div.row', {}, h('button.plain', { onclick: reply }, '返信'), h('button.plain', { onclick: () => { c.resolved = !c.resolved; done(); } }, c.resolved ? '未解決に戻す' : '解決済み'),
-        mine && h('button.plain', { onclick: () => { S.p.comments.set(doc, S.p.comments.get(doc).filter((x) => x !== c)); ed().removeMark('comment', c.id); done(); } }, '削除')));
+    const mine = c.author === S.me.login || c.author === 'doc-manager', all = [c, ...(c.replies || [])], past = all.slice(0, -1), name = h('span.t-no', {}, no);
+    const cls = [c.resolved && 'done', c.id === S.com && 'cur', ...Object.keys(unfolded).map((k) => unfolded[k].has(c.id) && `open-${k}`)].filter(Boolean).join(' ');
+    return h('div.thread', { class: cls, id: `t-${c.id}`, onclick: (e) => { if (!e.target.closest('button,textarea')) goComment(c.id); } },
+      c.resolved ? fold('done', c, name, h('span', {}, `解決済み　${c.text}`))
+        : h('div.t-head', {}, name, past.length ? fold('past', c, h('span', {}, `過去のコメント ${past.length} 件`)) : h('span.who', {}, `${c.author}　${when(c.at)}`)),
+      h('div.t-main', {},
+        gone && h('div.who', {}, `（${gone}）`),
+        past.length > 0 && c.resolved && fold('past', c, h('span', {}, `過去のコメント ${past.length} 件`)),
+        past.length > 0 && h('div.past', {}, past.map(say)),
+        past.length || c.resolved ? say(all.at(-1)) : h('div.body', {}, c.text), box,
+        h('div.row', {}, h('button.plain', { onclick: reply }, '返信'), h('button.plain', { onclick: () => { c.resolved = !c.resolved; unfolded.done.delete(c.id); done(); } }, c.resolved ? '未解決に戻す' : '解決済み'),
+          mine && h('button.plain', { onclick: () => { S.p.comments.set(doc, S.p.comments.get(doc).filter((x) => x !== c)); ed().removeMark('comment', c.id); done(); } }, '削除'))));
   };
-  const pos = (c) => (at.get(c.id) || lost.get(c.id))?.from ?? Infinity; // 書き直しの途中でも、元の場所の順に並べる
-  ui.side.replaceChildren(...(list.length ? [...list].sort((a, b) => (pos(a) === pos(b) ? 0 : pos(a) - pos(b))).map(card) : [h('p.note', {}, 'コメントなし')]));
+  ui.side.replaceChildren(...(list.length ? list.map(card) : [h('p.note', {}, 'コメントなし')]));
+  ui.box.scrollTop = top;
 }
+const curMark = document.head.appendChild(h('style')); // 本文の要素に class を付けると、編集部品がすぐに消すため、書式で示す
 function focusThread(id) {
+  S.com = id;
   document.querySelectorAll('.cur').forEach((e) => e.classList.remove('cur'));
-  document.getElementById(`t-${id}`)?.classList.add('cur');
-  ed().view.dom.querySelectorAll(`[data-c="${id}"]`).forEach((e) => e.classList.add('cur'));
+  const t = document.getElementById(`t-${id}`);
+  t?.classList.add('cur');
+  if (t?.classList.contains('done')) unfold('done', id, true);
+  curMark.textContent = `.show-comments [data-c="${id.replace(/[^\w-]/g, '')}"] { background: #ffd95c; }`;
+}
+// 本文の対象の箇所と、コメント欄の両方を、そのコメントに合わせる
+function goComment(id) {
+  if (S.side !== 'comments') setComments(true);
+  const x = threads().find((t) => t.c.id === id), mark = ed().view.dom.querySelector(`[data-c="${id}"]`);
+  if (mark) mark.scrollIntoView({ block: 'center' }); else if (x && x.pos !== Infinity) ed().scrollTo(x.pos, false);
+  focusThread(id);
+  document.getElementById(`t-${id}`)?.scrollIntoView({ block: 'nearest' });
+}
+// カーソルを止めると出るアイコンのパネル：未解決のコメントの一覧と、前後への移動
+function commentPanel(box) {
+  if (S.hist) return h('p.note', {}, '版の表示中は、コメントの一覧なし');
+  const all = threads(), list = all.filter((x) => !x.c.resolved), no = all.find((x) => x.c.id === S.com)?.no ?? 0;
+  const prev = list.filter((x) => x.no < no).at(-1), next = list.find((x) => x.no > no), k = list.findIndex((x) => x.no === no);
+  const go = (x) => { goComment(x.c.id); box.redraw(); document.querySelector('.pop .comrow.on')?.scrollIntoView({ block: 'nearest' }); };
+  const step = (x, text) => h('button', { disabled: !x, onclick: () => go(x) }, text);
+  if (!list.length) return h('p.note', {}, all.length ? '未解決のコメントなし' : 'コメントなし');
+  return [h('div.comnav', {}, step(prev, '↑ 前へ'), h('span', {}, `${k < 0 ? '–' : k + 1} / ${list.length}`), step(next, '↓ 次へ')),
+    ...list.map((x) => { const m = [x.c, ...(x.c.replies || [])].at(-1); return h('button.item.comrow', { class: x.no === no ? 'on' : '', onclick: () => go(x) }, h('span.t-no', {}, x.no), h('span', {}, m.text, h('small', {}, `${m.author}　${when(m.at)}`))); })];
+}
+// パネルの左端。左右のドラッグで幅を変える（目次も同じ幅）。ダブルクリックで元の幅
+const SIDE = 320;
+function setSideWidth(w) {
+  S.sideW = Math.round(Math.max(240, Math.min(w, Math.max(240, (ui.stage.clientWidth || 1200) - 300))));
+  localStorage.sideW = S.sideW;
+  document.documentElement.style.setProperty('--side', `${S.sideW}px`);
+}
+function sideGrip() {
+  const g = h('div.side-grip', { role: 'separator', tabindex: '0', 'aria-orientation': 'vertical', 'aria-label': 'パネルの幅', title: 'ドラッグで幅を変更（ダブルクリックで元の幅）',
+    onmousedown: (e) => e.preventDefault(), onpointerdown: (e) => { g.setPointerCapture(e.pointerId); g.classList.add('on'); },
+    onpointermove: (e) => { if (g.classList.contains('on')) setSideWidth(ui.box.getBoundingClientRect().right - e.clientX); },
+    onpointerup: () => g.classList.remove('on'), onpointercancel: () => g.classList.remove('on'), ondblclick: () => setSideWidth(SIDE),
+    onkeydown: (e) => { const d = { ArrowLeft: 20, ArrowRight: -20 }[e.key]; if (d) { e.preventDefault(); setSideWidth(S.sideW + d); } } });
+  return g;
+}
+function setSideZoom(z) {
+  const r = ui.box.getBoundingClientRect(), seen = [...ui.side.children].filter((e) => { const q = e.getBoundingClientRect(); return q.bottom > r.top + 50 && q.top < r.bottom; });
+  const t = seen.find((e) => e.classList.contains('cur')) || seen[0], was = t?.getBoundingClientRect().top;
+  S.sideZ = localStorage.sideZ = z;
+  ui.side.style.setProperty('--cz', z);
+  if (t && ui.box.scrollTop) ui.box.scrollTop += t.getBoundingClientRect().top - was; // 読んでいたコメントを、画面に残す
 }
 
 /* ---------- 文書どうしの紐付け ---------- */

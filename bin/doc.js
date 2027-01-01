@@ -11,6 +11,7 @@ import { guideFiles, RUN, LIMIT } from '../src/core/guide.js';
 import { addDays, dayKey } from '../src/core/points.js';
 import { describe } from '../src/core/changes.js';
 import { TOPIC, HUB_TOPIC, HUB_DIR, formatProjectId, hubSlugsFromTree } from '../src/core/repo.js';
+import { currentPc, formatRefsLocal, normPc } from '../src/core/refs.js';
 import { modelOf } from './model.js';
 
 const USAGE = `doc は「${RUN}」の略
@@ -23,6 +24,9 @@ const USAGE = `doc は「${RUN}」の略
   doc outline                             文書と見出しの一覧
   doc read <id>                           見出しの id ならその節、段落の id ならその段落
   doc find <語>                           語を含む段落
+  doc refs                                参考資料の一覧と、この PC 上のフルパス（図や PDF を確認するときに使う）
+  doc refs add-dir "<フォルダ>" [PC名]    この PC の参考資料フォルダのパスを登録（PC 名を省略すると現在の PC 名を自動記録）
+  doc refs rm-dir <id または パス>        登録済みの参考資料フォルダのパスを削除
   doc set <id>            < 標準入力      段落の中身を置き換え
   doc insert <id>         < 標準入力      その後ろに追加（1 行 = 1 段落）
   doc rm <id>                             段落を削除
@@ -63,6 +67,7 @@ async function login() {
 }
 // git の認証が未設定でも、gh があればそのログインを使う
 const AUTH = quiet('gh', ['--version']) ? ['-c', 'credential.https://github.com.helper=!gh auth git-credential'] : [];
+const START_CWD = process.cwd();
 let [cmd, ...args] = process.argv.slice(2);
 const c = args.indexOf('-C'), into = c >= 0 && c < args.length - 1 ? args.splice(c, 2)[1] : ''; // ほかの指定より前でも後ろでもよい
 if (into) try { process.chdir(into); } catch { fail(`フォルダがありません：${into}`); }
@@ -346,6 +351,36 @@ const run = {
       return;
     }
     fail('そのコメントは見つかりません');
+  },
+  refs() {
+    const sub = args[0];
+    if (!sub) { console.log(formatRefsLocal(meta)); return; }
+    if (sub === 'add-dir') {
+      const raw = args[1];
+      if (!raw) fail('フォルダパスを指定してください：doc refs add-dir "<フォルダ>" [PC名]');
+      const dirPath = path.isAbsolute(raw) ? raw : path.resolve(START_CWD, raw);
+      const pc = args[2] !== undefined ? args[2].trim() : currentPc();
+      meta.refDirs ||= [];
+      const dup = meta.refDirs.find((d) => normPc(d.pc) === normPc(pc) && d.path === dirPath);
+      if (dup) { console.log(`すでに登録済み：[${dup.id}] ${dup.pc || '全 PC 共通'}：${dup.path}`); return; }
+      const item = { id: newId('p'), pc, path: dirPath };
+      meta.refDirs.push(item);
+      writeFileSync('project.json', `${JSON.stringify(meta, null, 1)}\n`);
+      console.log(`登録：[${item.id}] ${item.pc || '全 PC 共通'}：${item.path}\n保存するには ${RUN} save を実行してください`);
+      return;
+    }
+    if (sub === 'rm-dir') {
+      const target = args[1];
+      if (!target) fail('削除する id またはパスを指定してください：doc refs rm-dir <id または パス>');
+      const before = (meta.refDirs || []).length;
+      meta.refDirs = (meta.refDirs || []).filter((d) => d.id !== target && d.path !== target);
+      if (meta.refDirs.length === before) fail(`見つかりません：${target}`);
+      if (!meta.refDirs.length) delete meta.refDirs;
+      writeFileSync('project.json', `${JSON.stringify(meta, null, 1)}\n`);
+      console.log('削除しました');
+      return;
+    }
+    fail(USAGE);
   },
   async save() {
     const git = (...a) => execFileSync('git', a, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] });

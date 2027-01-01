@@ -6,6 +6,7 @@ import {
   applyAddComment, applyAddReply, applySetBlock, applyInsertBlocks, applyDeleteBlock, hashSession,
 } from '../core/doc-ops.js';
 import { listProjects, resolveProject, openProject, editProject } from './github.js';
+import { formatRefsRemote } from '../core/refs.js';
 
 export const MCP_PREFIX = 'dm_mcp_';
 const TOKEN_TTL_MS = 1000 * 60 * 60 * 24 * 30; // 30 日
@@ -47,6 +48,11 @@ export const TOOLS = [
     name: 'find',
     description: '語句を含む段落を検索し、id と前後の文脈を返す',
     inputSchema: { type: 'object', required: ['project', 'query'], properties: { project: { type: 'string' }, query: { type: 'string' } } },
+  },
+  {
+    name: 'refs',
+    description: '参考資料の一覧（ファイル名・共有リンク URL）と、PC ごとに登録された参考資料フォルダのパスを返す',
+    inputSchema: { type: 'object', required: ['project'], properties: { project: { type: 'string' } } },
   },
   {
     name: 'comments',
@@ -131,12 +137,13 @@ async function callTool(auth, name, args = {}) {
   }
   const target = await resolveProject(token, args.project);
 
-  if (['outline', 'read', 'find', 'comments', 'thread'].includes(name)) {
+  if (['outline', 'read', 'find', 'refs', 'comments', 'thread'].includes(name)) {
     const { files } = await openProject(token, target.id);
     const state = loadProjectState(files);
     if (name === 'outline') return `${target.title}（${target.id}）\n${formatOutline(state)}`;
     if (name === 'read') return sectionOf(state, args.id).map((b) => b.val).join('\n');
     if (name === 'find') return formatFind(state, args.query);
+    if (name === 'refs') return formatRefsRemote(state.meta);
     if (name === 'comments') return formatComments(state, { id: args.id, all: Boolean(args.all), by: args.session ? hashSession(args.session) : '' });
     if (name === 'thread') return formatThread(state, args.comment_id, args.range, args.session ? hashSession(args.session) : '');
   }

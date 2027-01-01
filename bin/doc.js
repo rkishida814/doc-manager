@@ -10,6 +10,7 @@ import { unitsOf } from '../src/core/text.js';
 import { guideFiles, RUN, LIMIT } from '../src/core/guide.js';
 import { addDays, dayKey } from '../src/core/points.js';
 import { describe } from '../src/core/changes.js';
+import { modelOf } from './model.js';
 
 const USAGE = `doc は「${RUN}」の略
 
@@ -30,7 +31,7 @@ const USAGE = `doc は「${RUN}」の略
   doc reply <コメントの id> "<返信>"
                                           どちらも 1 件 ${LIMIT} 字まで（半角は 0.5 字）。ユーザーが認めたときだけ、末尾に --max <字数>
                                           投稿者名（AI #1、AI #2…）は会話ごとに自動で付く。番号を求められたときだけ、末尾に --as <番号 | new>
-                                          会話の初回は、末尾に --model "<モデル名>"（ローカルのモデルなら量子化も。例："Qwen3 32B Q4_K_M"）
+                                          モデル名も自動で付く。求められたときだけ、末尾に --model "<モデル名>"（ローカルのモデルなら量子化も。例："Qwen3 32B Q4_K_M"）
   doc save                                commit と push（変更の内容は自動で記録）。フォルダの外では、変更のあるプロジェクトが対象
 
 フォルダを指定するときは、末尾に -C <フォルダ>`;
@@ -198,7 +199,8 @@ const BY = SESSION && createHash('sha256').update(SESSION).digest('hex').slice(0
 const posts = () => docs.flatMap((d) => comments(d).flatMap(talk));
 const noOf = (m) => Number(/^AI #(\d+)(?:（|$)/.exec(m.author)?.[1] || 0);
 const whoIs = (m) => `${nameOf(m)}${BY && m.by === BY ? '（この会話）' : ''}`;
-function takeMe() {
+const UNKNOWN = 'モデル不明';
+async function takeMe() {
   const opt = (k) => { const i = args.indexOf(k); return i < 0 ? '' : args.splice(i, 2)[1]?.trim() || '?'; };
   const want = opt('--as'), said = opt('--model'), all = posts(), next = Math.max(0, ...all.map(noOf)) + 1, no = Number(want.replace(/^#/, ''));
   const me = BY ? { author: all.find((m) => m.by === BY && noOf(m))?.author || `AI #${next}`, by: BY }
@@ -206,12 +208,12 @@ function takeMe() {
       : no && all.some((m) => noOf(m) === no && !m.by) ? { author: `AI #${no}` } : null;
   if (me) {
     if (said === '?' || said.startsWith('--') || said.length > 60 || /[\r\n]/.test(said)) fail('投稿していません。--model には、モデル名を 60 文字以内で指定してください');
-    // 2 回目からは、同じ会話の直前の投稿と同じモデル名
-    me.model = said === '不明' ? 'モデル不明' : said || (me.fresh ? '' : all.filter((m) => m.author === me.author && m.by === me.by && m.model).sort((a, b) => (a.at < b.at ? 1 : -1))[0]?.model);
+    // AI のアプリの記録にあるモデル名を優先する。取得できないときだけ AI の申告を使い、2 回目からは、同じ会話の直前の投稿と同じにする（「不明」は引き継がない）
+    me.model = await modelOf(SESSION) || (said === '不明' ? UNKNOWN : said) || (me.fresh ? '' : all.filter((m) => m.author === me.author && m.by === me.by && m.model && m.model !== UNKNOWN).sort((a, b) => (a.at < b.at ? 1 : -1))[0]?.model);
     if (me.model) return me;
-    fail(`投稿していません。この会話で初めての投稿には、末尾にモデル名を付けて、もう一度実行してください（以後は自動で付く）。
+    fail(`投稿していません。モデル名を自動で取得できないため、末尾にモデル名を付けて、もう一度実行してください（次からは自動で付く）。
   --model "<モデル名>"　例："Claude Opus 5.6"。ローカルのモデルなら量子化も："Qwen3 32B Q4_K_M"
-推測で書かないでください。分からなければ --model 不明`);
+システムの指示や設定に書かれた、自分のモデル名を書いてください。推測では書かず、どこにも無いときだけ --model 不明`);
   }
   return fail(`投稿していません。${want ? `「--as ${want}」は使えません。` : ''}どの会話からの投稿かを区別するため、末尾に番号を付けて、もう一度実行してください。
   この会話で初めての投稿：--as new --model "<モデル名>"（番号が決まり、表示される。ローカルのモデルなら量子化も書く。分からなければ 不明）
@@ -304,8 +306,8 @@ const run = {
     }
     fail('そのコメントは見つかりません');
   },
-  comment() {
-    const max = takeMax(), me = takeMe(), [id, quote, text] = args, { d, i, b } = locate(id);
+  async comment() {
+    const max = takeMax(), me = await takeMe(), [id, quote, text] = args, { d, i, b } = locate(id);
     if (!text) fail(USAGE);
     checkSize(text, max, me);
     const cid = newId('c'), val = markQuote(b.val, quote, cid);
@@ -315,8 +317,8 @@ const run = {
     saveComments(d, [...comments(d), { id: cid, author: me.author, by: me.by, model: me.model, at: new Date().toISOString(), text, replies: [] }]);
     console.log(`コメント追加：(${cid})${told(me)}`);
   },
-  reply() {
-    const max = takeMax(), me = takeMe(), [cid, text] = args;
+  async reply() {
+    const max = takeMax(), me = await takeMe(), [cid, text] = args;
     if (!text) fail(USAGE);
     for (const d of docs) {
       const list = comments(d), c = list.find((x) => x.id === cid);

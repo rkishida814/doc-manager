@@ -131,5 +131,31 @@ test('AI の投稿に、モデル名が付く', () => {
     assert.match(c('reply', id, 'D', '--as', '2'), /AI #2（Qwen3 32B Q4_K_M）/);
     assert.match(a('reply', id, 'E', '--model', '不明'), /AI #1（モデル不明）/);
     assert.match(a('comments'), /AI #1（モデル不明）（この会話）：E/);
+    assert.match(a('reply', id, 'F'), /AI #1（Claude Opus 5\.6）/); // 「不明」は引き継がない
   } finally { rmSync(dir, { recursive: true }); }
+});
+test('モデル名を、AI のアプリの記録から取得する', async () => {
+  const home = mkdtempSync(path.join(tmpdir(), 'dm-')), put = (f, s) => { mkdirSync(path.dirname(path.join(home, f)), { recursive: true }); writeFileSync(path.join(home, f), s); };
+  const { pretty } = await import('../bin/model.js');
+  assert.deepEqual(['claude-opus-5-6', 'claude-haiku-4-5-20251001', 'gpt-6.3-astra', 'gemini-4-neon'].map(pretty), ['Claude Opus 5.6', 'Claude Haiku 4.5', 'GPT 6.3 Astra', 'Gemini 4 Neon']);
+  try {
+    put('.claude/projects/p/c-1.jsonl', '{"message":{"model":"claude-opus-5-6"}}\n{"message":{"model":"claude-sonnet-5-6","content":"\\"model\\":\\"x\\""}}\n{"message":{"model":"<synthetic>"}}\n');
+    put('.codex/sessions/2027/01/01/rollout-x-c-2.jsonl', '{"type":"turn_context","payload":{"model":"gpt-6-astra"}}\n{"type":"other","payload":{"model":"gpt-9"}}\n');
+    const want = [['c-1', 'Claude Sonnet 5.6'], ['c-2', 'GPT 6 Astra'], ['c-3', ''], ['../c-1', '']];
+    const sql = await import('node:sqlite').catch(() => null);
+    if (sql) {
+      const f = (n, b) => { const d = Buffer.from(b), k = n * 8 + 2; return Buffer.concat([Buffer.from(k > 127 ? [(k & 127) | 128, k >> 7] : [k]), Buffer.from([d.length]), d]); };
+      for (const [id, key, name, out] of [['c-4', 'gemini-4-neon', 'Gemini 4 Neon (Medium)', 'Gemini 4 Neon (Medium)'], ['c-5', 'gemini-4-carbon', 'Gemini Carbon (High)', 'Gemini 4 Carbon (High)']]) {
+        put(`.gemini/antigravity/conversations/${id}.db`, '');
+        const db = new sql.DatabaseSync(path.join(home, `.gemini/antigravity/conversations/${id}.db`));
+        db.exec('create table gen_metadata (idx integer, data blob, size integer)');
+        db.prepare('insert into gen_metadata values (?, ?, 0)').run(0, f(1, Buffer.concat([f(19, key), f(21, name)])));
+        db.close();
+        want.push([id, out]);
+      }
+    }
+    const code = `const { modelOf } = await import(${JSON.stringify(new URL('../bin/model.js', import.meta.url).href)}); console.log(JSON.stringify(await Promise.all(${JSON.stringify(want.map(([x]) => x))}.map(modelOf))));`;
+    const r = spawnSync(process.execPath, ['--input-type=module', '-e', code], { encoding: 'utf8', env: { ...process.env, HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: '', CODEX_HOME: '' } });
+    assert.deepEqual(JSON.parse(r.stdout), want.map(([, x]) => x)); assert.equal(r.stderr, '');
+  } finally { rmSync(home, { recursive: true }); }
 });

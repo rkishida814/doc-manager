@@ -199,7 +199,7 @@ function build() {
       { side: -1, below: false, icon: icon(ICONS.toc), title: '目次・参考資料', items: [
         { name: 'toc', title: '目次', icon: icon(ICONS.toc), panel: tocPanel, click: () => setSide(S.side === 'toc' ? '' : 'toc') }, { name: 'refs', title: '参考資料', icon: icon(ICONS.refs), panel: refsPanel }] },
       { side: 1, below: false, icon: icon(ICONS.save), title: '保存・版・コメント・再読み込み', items: [
-        { name: 'save', title: '保存・版', icon: icon(ICONS.save), panel: savePanel }, { name: 'comment', title: 'コメント', icon: icon(ICONS.comment), panel: commentPanel, click: () => setComments(S.side !== 'comments') },
+        { name: 'save', title: '保存・版', icon: icon(ICONS.save), panel: savePanel, foot: true }, { name: 'comment', title: 'コメント', icon: icon(ICONS.comment), panel: commentPanel, click: () => setComments(S.side !== 'comments') },
         { name: 'reload', title: '再読み込み', icon: icon(ICONS.reload), click: guard(reload) }] },
       { side: 1, below: true, icon: icon(ICONS.zoom), title: '拡大・縮小', bar: zoom.el, onopen: zoom.sync, items: [
         { name: 'format', title: '書式', icon: icon(ICONS.format), panel: formatPanel }, { name: 'read', title: '原稿確認', icon: icon(ICONS.read), panel: readPanel, click: () => (S.reader ? stopReading() : startReading()) }] },
@@ -485,19 +485,19 @@ const noteOf = (v) => { const m = v.message.split('\n')[0]; return m === NO_MESS
 function savePanel(box) {
   const go = () => guard(save)(msg.value.trim());
   const msg = h('input', { type: 'text', placeholder: 'メモ（空欄なら変更内容を自動で記録）', 'aria-label': '保存のメモ', style: 'width:100%', onkeydown: (e) => { if (e.key === 'Enter' && !e.isComposing) go(); } });
-  const list = h('div', {}, h('p.note', {}, '読み込み中…'));
+  const list = h('div.vers', {}, h('p.note', {}, '読み込み中…'));
   const id = S.cur, pid = S.p.id;
   const row = (v, i) => h('button.item', { class: S.hist?.i === i ? 'on' : '', onclick: guard(async () => { await openHistory(i); box.redraw(); }) }, noteOf(v) ? [noteOf(v), h('small', {}, `${when(v.at)}　${v.author}`)] : [when(v.at), h('small', {}, v.author)]);
   guard(async () => {
     if (S.log?.id !== id) S.log = { id, rows: await S.store.log(pid, `docs/${id}.html`) };
     list.replaceChildren(...(S.log.rows.length ? S.log.rows.map(row) : [h('p.note', {}, '保存した版なし')]));
   })();
-  return [
+  const acts = [
     msg,
     h('div.row', { style: 'margin-top:8px' }, h('button.main.grow', { onclick: go }, keys('保存（⌘S）')),
       h('button', { class: S.diff && !S.hist ? 'on' : '', onclick: () => { const past = S.hist; if (past) closeHistory(); setDiff(past ? true : !S.diff); box.redraw(); } }, '差分を表示')),
-    h('h3', {}, `「${meta().title}」の版`), list,
-  ];
+  ], past = [h('h3', {}, `「${meta().title}」の版`), list];
+  return box.up ? [...past, ...acts] : [...acts, ...past];
 }
 function setDiff(on) {
   S.diff = on;

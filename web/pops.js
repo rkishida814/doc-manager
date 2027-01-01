@@ -10,7 +10,8 @@ const FIRST = 200, SWITCH = 80; // ボタンに乗せてからパネルを出す
 const GAP = 14, SIZE = 28;
 
 // host: アイコンを置く要素、areas(): 出してよい範囲 [{ el, name?, skip: この上では出さない要素 }]、avoid(): 重ねない要素、
-// defs: [{ area?: 出す範囲の name, icon, title, side: -1 左 | 1 右, below, bar?: 要素（アイコンの隣に開く。そのときボタンは、アイコンの下に縦に並ぶ）, onopen?, items: [{ name, title, icon, panel?(box), click? }] }]
+// defs: [{ area?: 出す範囲の name, icon, title, side: -1 左 | 1 右, below, bar?: 要素（アイコンの隣に開く。そのときボタンは、アイコンの下に縦に並ぶ）, onopen?, items: [{ name, title, icon, panel?(box), foot?, click? }] }]
+// foot: 後から中身が伸びるパネル。上向きに開くとき（box.up）は、ボタンを下端に、伸びる部分をその上に並べる
 export function createPops(host, { areas, avoid, defs }) {
   const off = new window.AbortController(), on = (t, k, f, o) => t.addEventListener(k, f, { signal: off.signal, ...o });
   let last = null, target = null, ready = false, folded = false, dragging = false, waiting, closing, switching;
@@ -68,17 +69,23 @@ export function createPops(host, { areas, avoid, defs }) {
   }
   function fill(p) {
     if (!p.panel) return;
-    const top = p.panel.scrollTop;
+    // 開いたあとの描き直しでは、押そうとしているボタンが動かないように、パネルの端の位置を変えない
+    const top = p.panel.scrollTop, { foot, box } = p.cur, old = p.panel.childElementCount ? p.panel.offsetHeight : 0;
+    const r = p.el.getBoundingClientRect(), below = window.innerHeight - r.bottom - 10, above = r.top - 10, up = below < 340 && above > below;
+    box.up = up && !p.d.bar;
+    p.panel.classList.toggle('foot', Boolean(foot && box.up));
     p.panel.replaceChildren(...[p.cur.panel(p.cur.box)].flat(9).filter((x) => x !== null && x !== undefined && x !== false));
     // ボタンのすぐ下（狭ければ上）に、画面からはみ出さないように置く
-    if (p.d.bar) { beside(p, top); return; }
-    const r = p.el.getBoundingClientRect(), below = window.innerHeight - r.bottom - 10, above = r.top - 10, up = below < 340 && above > below, w = p.panel.offsetWidth;
+    if (p.d.bar) { beside(p, top, old); return; }
+    const w = p.panel.offsetWidth;
+    if (old && up && !foot) p.panel.style.height = `${old}px`;
     Object.assign(p.panel.style, { top: up ? 'auto' : '100%', bottom: up ? '100%' : 'auto', maxHeight: `${Math.min(620, up ? above : below)}px`, left: `${Math.max(8, Math.min(window.innerWidth - 8 - w, r.left)) - r.left - p.el.clientLeft}px` });
     p.panel.scrollTop = top;
   }
   // 縦に並ぶボタンの横に置く。ボタンの間を上下に動くとき、パネルに触れない
-  function beside(p, top) {
+  function beside(p, top, old) {
     const r = p.el.getBoundingClientRect(), b = p.btns.getBoundingClientRect(), s = p.panel, w = s.offsetWidth, right = b.right + w <= window.innerWidth - 8, up = p.el.classList.contains('up');
+    if (old) { if (up) s.style.height = `${old}px`; else s.style.maxHeight = `${Math.min(620, window.innerHeight - 8 - s.getBoundingClientRect().top)}px`; s.scrollTop = top; return; }
     s.style.maxHeight = `${Math.min(620, window.innerHeight - 16)}px`;
     const t = Math.max(8, Math.min(window.innerHeight - 8 - s.offsetHeight, up ? b.bottom - s.offsetHeight : b.top));
     Object.assign(s.style, { left: `${(right ? b.right - 1 : b.left - w + 1) - r.left - p.el.clientLeft}px`, top: `${t - r.top - p.el.clientTop}px` });

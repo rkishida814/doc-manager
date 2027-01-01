@@ -17,6 +17,7 @@ import * as files from './files.js';
 import { newId, nameOf } from '../src/core/blocks.js';
 import { repoName } from '../src/core/guide.js';
 import { RULES, dayKey, dayPoints, addDays } from '../src/core/points.js';
+import { openMcpDialog } from './mcp.js';
 
 const app = document.getElementById('app');
 const S = {
@@ -93,21 +94,36 @@ async function projects() {
   });
   app.replaceChildren(h('div.projects', {},
     h('header', {}, h('h1', {}, 'プロジェクト一覧'), h('span.note', {}, `${S.me.name} の合計`), h('span.total', {}, pt(list.reduce((s, x) => s + x.points, 0))),
+      !S.me.trial && h('button', { onclick: guard(openMcpDialog) }, 'AI 連携 (MCP)'),
       h('button.main', { onclick: guard(create) }, '新規プロジェクト'), h('button', { onclick: out }, S.me.trial ? 'ログイン画面へ' : 'ログアウト')),
     list.length
-      ? h('div.cards', {}, list.map((x) => h('button.card', { onclick: () => { location.hash = `/${x.id}`; } }, h('b', {}, x.title), h('span.pt', {}, pt(x.points)),
+      ? h('div.cards', {}, list.map((x) => h('button.card', { onclick: () => { location.hash = `/${x.id}`; } },
+        h('b', {}, x.title, x.mode === 'hub' && h('span.badge', {}, 'フォルダ保存')),
+        h('span.pt', {}, pt(x.points)),
         h('small', {}, `最後の保存 ${when(x.at)}${x.days[today]?.login ? '' : `　今日のログインボーナス +${RULES.login} pt`}`))))
       : h('p', {}, 'プロジェクトなし')));
 }
 async function create() {
-  const v = await ask('新規プロジェクト', [
-    { label: 'プロジェクト名', note: S.me.trial ? '保存先：このブラウザ内のみ' : '保存先：GitHub の非公開リポジトリ（自動で作成）' },
-  ], '作成');
+  const fields = S.me.trial
+    ? [{ label: 'プロジェクト名', note: '保存先：このブラウザ内のみ' }]
+    : [
+      { label: 'プロジェクト名' },
+      {
+        label: '保存先',
+        value: 'hub',
+        options: [
+          ['hub', 'まとめリポジトリにフォルダ作成（おすすめ・AI 連携の追加設定不要）'],
+          ['repo', '個別の非公開リポジトリを作成（原稿ごとに共同編集者を分ける場合）'],
+        ],
+        note: 'まとめリポジトリは初回に自動で非公開作成。どちらの方式でも同じ画面・手順で使えます。',
+      },
+    ];
+  const v = await ask('新規プロジェクト', fields, '作成');
   if (!v) return;
-  const [title] = v;
+  const [title, mode = 'repo'] = v;
   if (!title) throw new Error('プロジェクト名を入力してください');
   toast('プロジェクトを作成中…', 20000);
-  const id = await S.store.create(repoName(title, dayKey()), title, newProjectFiles(title));
+  const id = await S.store.create(repoName(title, dayKey()), title, newProjectFiles(title), { mode });
   toast('作成完了');
   location.hash = `/${id}`;
 }
@@ -762,7 +778,8 @@ function placeTools(x, y) {
       levelNames().map(([v, name]) => h('option', { value: v ?? '', selected: v === lv }, name)), h('option', { value: '+' }, 'レベルの設定…')))), // 表の中では、見出しにできない
     h('div.tb-row.tb-acts', {},
       act('comment', 'コメント', keys('選択範囲にコメント（⌘⌥M）'), () => newComment()), act('cite', '引用', keys('文献の引用を挿入（⌘⇧E）'), guard(insertCite)),
-      act('link', S.linking && S.linking.doc !== S.cur ? 'ここに紐付け' : '紐付け', '別の文書の対応箇所と紐付け', guard(linkPassage)), act('ai', 'AI', '選択段落と目次を AI 用にコピー', guard(copyForAI))));
+      act('link', S.linking && S.linking.doc !== S.cur ? 'ここに紐付け' : '紐付け', '別の文書の対応箇所と紐付け', guard(linkPassage)),
+      act('ai', 'AI', '選択段落と目次を AI 用にコピー', guard(copyForAI))));
   box.replaceChildren(h('span.tb-pen', { title: '書式' }, icon(ICONS.pen)), main, extra);
   const shown = box.classList.contains('on');
   box.classList.add('on');
@@ -785,7 +802,8 @@ function setSide(name) {
   ui.toc.hidden = name !== 'toc';
   ui.side.hidden = name !== 'comments';
   ui.sideTabs.replaceChildren(...[['toc', '目次'], ['comments', 'コメント']].map(([k, t]) => h('button', { class: k === name ? 'on' : '', onclick: () => setSide(k) }, t)),
-    h('button.plain', { style: 'margin-left:auto', title: 'パネルを閉じる', 'aria-label': 'パネルを閉じる', onclick: () => setSide('') }, '×'));
+    !S.me.trial && h('button.plain', { style: 'margin-left:auto', title: '外部 AI（Antigravity・Claude 等）との MCP 連携', onclick: guard(openMcpDialog) }, 'MCP'),
+    h('button.plain', { style: S.me.trial ? 'margin-left:auto' : '', title: 'パネルを閉じる', 'aria-label': 'パネルを閉じる', onclick: () => setSide('') }, '×'));
   ui.stage.classList.toggle('show-comments', name === 'comments');
   pops.toggle('comment', name === 'comments');
   pops.toggle('toc', name === 'toc');
@@ -889,7 +907,8 @@ function drawComments() {
         gone && h('div.who', {}, `（${gone}）`),
         c.resolved && nav, past,
         past || c.resolved ? say(all.at(-1)) : h('div.say', { style: hue(c) }, h('div.body', {}, c.text)), box,
-        h('div.row', {}, h('button.plain', { onclick: reply }, '返信'), h('button.plain', { onclick: () => { c.resolved = !c.resolved; unfolded.delete(c.id); done(); } }, c.resolved ? '未解決に戻す' : '解決済み'),
+        h('div.row', {}, h('button.plain', { onclick: reply }, '返信'),
+          h('button.plain', { onclick: () => { c.resolved = !c.resolved; unfolded.delete(c.id); done(); } }, c.resolved ? '未解決に戻す' : '解決済み'),
           mine && h('button.plain', { onclick: () => { S.p.comments.set(doc, S.p.comments.get(doc).filter((x) => x !== c)); ed().removeMark('comment', c.id); done(); } }, '削除'))));
   };
   ui.side.replaceChildren(...(list.length ? list.map(card) : [h('p.note', {}, 'コメントなし')]));
@@ -1139,5 +1158,5 @@ async function copyForAI() {
 }
 
 const panel = (name) => pops.showPanel(name);
-export { S, ed, show, save, trial, create, placeTools, openHistory, startReading, stopReading, setComments, setSide, showCite, askImport, panel }; // 自動の確認で使う
+export { S, ed, show, save, trial, create, placeTools, openHistory, startReading, stopReading, setComments, setSide, showCite, askImport, panel, openMcpDialog }; // 自動の確認で使う
 if (!window.__TEST__) guard(start)();

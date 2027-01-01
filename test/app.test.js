@@ -275,4 +275,25 @@ test('既存のプロジェクトにも、保存のときに AI 向けの説明�
   const now = (await S.store.open(id)).files;
   assert.match(now.get('AGENTS.md'), /npx --yes/); assert.match(now.get('CLAUDE.md'), /@AGENTS\.md/); assert.match(now.get('README.md'), /# 旧/);
 });
+test('リモート MCP 連携ダイアログで接続 URL・トークン・設定 JSON を表示してコピーできる', async () => {
+  const origFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async (url) => {
+      if (String(url) === '/api/mcp/token') return new Response(JSON.stringify({ url: 'https://example.test/mcp', token: 'dm_mcp_tok123', login: 'ryo' }), { headers: { 'content-type': 'application/json' } });
+      return new Response('{}', { status: 404 });
+    };
+    const p = A.openMcpDialog();
+    await wait(30);
+    assert.match($('dialog').textContent, /リモート MCP/);
+    assert.match($('dialog textarea').value, /https:\/\/example\.test\/mcp/);
+    assert.match($('dialog textarea').value, /Bearer dm_mcp_tok123/);
+    click('設定 JSON をコピー', $('dialog'));
+    await wait(20);
+    assert.match(copied, /"doc-manager"/);
+    click('閉じる', $('dialog'));
+    await p;
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
 test('途中で、隠れた失敗が起きていない', () => { assert.deepEqual(errors.map(String), []); dom.window.close(); setTimeout(() => process.exit(process.exitCode || 0), 50).unref(); });

@@ -8,6 +8,7 @@ import { promisify } from 'node:util';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { makeMcpToken, readMcpToken, processMcpMessage } from './src/server/mcp.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 if (existsSync(path.join(ROOT, '.env'))) {
@@ -108,6 +109,27 @@ export async function handle(req, res) {
     if (!r.ok) return json(res, 401, { local: !OAUTH });
     const x = await r.json();
     return json(res, 200, { login: x.login, name: x.name || x.login, avatar: x.avatar_url });
+  }
+  if (p === '/api/mcp/token' && req.method === 'POST') {
+    if (!token) return json(res, 401, { message: 'GitHub にログインしてください' });
+    if (req.headers['x-doc-manager'] !== '1') return json(res, 403, {});
+    const r = await gh(token, '/user');
+    if (!r.ok) return json(res, 401, { message: 'ログインの有効期限切れ' });
+    const x = await r.json();
+    return json(res, 200, { url: `${BASE}/mcp`, token: makeMcpToken(seal, { token, login: x.login }), login: x.login });
+  }
+  if (p === '/mcp') {
+    const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Authorization, Content-Type', 'Access-Control-Allow-Methods': 'POST, OPTIONS' };
+    if (req.method === 'OPTIONS') return send(res, 204, '', cors);
+    if (req.method !== 'POST') return send(res, 405, '', cors);
+    const auth = readMcpToken(open, req.headers.authorization);
+    if (!auth) return json(res, 401, { jsonrpc: '2.0', id: null, error: { code: -32001, message: '認証トークンが無効または期限切れです' } }, { ...cors, 'WWW-Authenticate': 'Bearer' });
+    let msg;
+    try { msg = JSON.parse((await readBody(req)).toString('utf8')); } catch {
+      return json(res, 400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }, cors);
+    }
+    const out = await processMcpMessage(auth, msg);
+    return out.body === null ? send(res, out.status, '', cors) : json(res, out.status, out.body, cors);
   }
   if (p.startsWith('/gh/')) {
     if (!token) return json(res, 401, { message: 'ログインの有効期限切れ' });

@@ -31,6 +31,7 @@ const icon = (d) => {
   return s;
 };
 const ICONS = {
+  reload: 'M23 4v6h-6|M20.49 15a9 9 0 1 1-2.12-9.36L23 10',
   pen: 'M4 20h4L19 9l-4-4L4 16v4z|M14 6l4 4',
   left: 'M4 6h16|M4 10h10|M4 14h16|M4 18h10',
   center: 'M4 6h16|M7 10h10|M4 14h16|M7 18h10',
@@ -133,9 +134,39 @@ async function openProject(id) {
   S.p = p;
   document.title = `${p.meta.title} - Doc Manager`;
   build();
-  show(p.meta.docs[0].id);
+  const fresh = backToPlace();
   if (conflicts) toast(`別の場所での編集との重複：${conflicts} か所。コメントを確認してください`, 9000);
   else if (p.bonus) toast(`ログインボーナス +${RULES.login} pt（次の保存で確定）`);
+  else if (fresh) toast(fresh);
+}
+// 再読み込み：保存していない編集を下書きに書き終えてから、原稿とアプリの両方を最新にする
+async function reload() {
+  const { p } = S, box = [...document.querySelectorAll('textarea')].find((t) => t.value.trim());
+  if (p.saving) { toast('保存中。完了してから、もう一度押してください'); return; }
+  if (box) { box.scrollIntoView({ block: 'nearest' }); box.focus(); toast('書きかけのコメントがあります。確定するか消してから、もう一度押してください', 6000); return; }
+  ui.status.textContent = '再読み込み中…';
+  await p.draft();
+  keepPlace(true);
+  location.reload();
+}
+// 再読み込みの前後で、開いている文書と、画面の上端にある段落を保つ
+function keepPlace(pressed = Boolean(S.place)) {
+  const x = S.p && S.eds.get(S.cur);
+  if (!x) return;
+  const top = x.el.getBoundingClientRect().top, b = S.hist ? null : [...x.ed.view.dom.children].find((e) => e.id && e.getBoundingClientRect().bottom > top);
+  S.place = pressed;
+  sessionStorage.place = JSON.stringify({ id: S.p.id, doc: S.cur, block: b?.id, off: b ? b.getBoundingClientRect().top - top : 0, head: pressed ? S.p.head : '' });
+}
+function backToPlace() {
+  const k = JSON.parse(sessionStorage.place || '{}'), { docs } = S.p.meta, same = k.id === S.p.id;
+  delete sessionStorage.place;
+  show(same && docs.some((d) => d.id === k.doc) ? k.doc : docs[0].id);
+  if (!same) return '';
+  const { el, ed: e } = S.eds.get(S.cur);
+  const fit = () => { const x = k.block && el.isConnected && [...e.view.dom.children].find((y) => y.id === k.block); if (x) el.scrollTop += x.getBoundingClientRect().top - el.getBoundingClientRect().top - k.off; };
+  fit();
+  requestAnimationFrame(() => requestAnimationFrame(fit)); // 書式と文字の大きさが決まってから、もう一度合わせる
+  return k.head && (k.head === S.p.head ? '再読み込み完了（新しい保存なし）' : '再読み込み完了（新しい保存を反映）');
 }
 function build() {
   ui = {
@@ -167,8 +198,9 @@ function build() {
     defs: [
       { side: -1, below: false, icon: icon(ICONS.toc), title: '目次・参考資料', items: [
         { name: 'toc', title: '目次', icon: icon(ICONS.toc), panel: tocPanel, click: () => setSide(S.side === 'toc' ? '' : 'toc') }, { name: 'refs', title: '参考資料', icon: icon(ICONS.refs), panel: refsPanel }] },
-      { side: 1, below: false, icon: icon(ICONS.save), title: '保存・版・コメント', items: [
-        { name: 'save', title: '保存・版', icon: icon(ICONS.save), panel: savePanel }, { name: 'comment', title: 'コメント', icon: icon(ICONS.comment), panel: commentPanel, click: () => setComments(S.side !== 'comments') }] },
+      { side: 1, below: false, icon: icon(ICONS.save), title: '保存・版・コメント・再読み込み', items: [
+        { name: 'save', title: '保存・版', icon: icon(ICONS.save), panel: savePanel }, { name: 'comment', title: 'コメント', icon: icon(ICONS.comment), panel: commentPanel, click: () => setComments(S.side !== 'comments') },
+        { name: 'reload', title: '再読み込み', icon: icon(ICONS.reload), click: guard(reload) }] },
       { side: 1, below: true, icon: icon(ICONS.zoom), title: '拡大・縮小', bar: zoom.el, onopen: zoom.sync, items: [
         { name: 'format', title: '書式', icon: icon(ICONS.format), panel: formatPanel }, { name: 'read', title: '原稿確認', icon: icon(ICONS.read), panel: readPanel, click: () => (S.reader ? stopReading() : startReading()) }] },
       { area: 'side', side: 1, below: true, icon: icon(ICONS.zoom), title: 'コメント欄の拡大・縮小', bar: sideZoom.el, onopen: sideZoom.sync, items: [] },
@@ -306,7 +338,7 @@ window.addEventListener('keydown', (e) => {
   e.preventDefault();
   guard(save)();
 });
-window.addEventListener('pagehide', () => S.p?.draft());
+window.addEventListener('pagehide', () => { keepPlace(); S.p?.draft(); });
 
 /* ---------- 左上：目次とレイアウトレベル ---------- */
 function currentHeading(hs) { // 画面の上から 1/3 より上にある、最後の見出し
@@ -449,12 +481,13 @@ async function save(message) {
     drawComments();
   } finally { ui.saving.hidden = true; if (S.p === p) { status(); pops.redraw('save'); } }
 }
+const noteOf = (v) => { const m = v.message.split('\n')[0]; return m === NO_MESSAGE ? '' : m; };
 function savePanel(box) {
   const go = () => guard(save)(msg.value.trim());
-  const msg = h('input', { type: 'text', placeholder: NO_MESSAGE, 'aria-label': '保存のコメント', style: 'width:100%', onkeydown: (e) => { if (e.key === 'Enter' && !e.isComposing) go(); } });
+  const msg = h('input', { type: 'text', placeholder: 'メモ（空欄なら変更内容を自動で記録）', 'aria-label': '保存のメモ', style: 'width:100%', onkeydown: (e) => { if (e.key === 'Enter' && !e.isComposing) go(); } });
   const list = h('div', {}, h('p.note', {}, '読み込み中…'));
   const id = S.cur, pid = S.p.id;
-  const row = (v, i) => h('button.item', { class: S.hist?.i === i ? 'on' : '', onclick: guard(async () => { await openHistory(i); box.redraw(); }) }, v.message.split('\n')[0], h('small', {}, `${when(v.at)}　${v.author}`));
+  const row = (v, i) => h('button.item', { class: S.hist?.i === i ? 'on' : '', onclick: guard(async () => { await openHistory(i); box.redraw(); }) }, noteOf(v) ? [noteOf(v), h('small', {}, `${when(v.at)}　${v.author}`)] : [when(v.at), h('small', {}, v.author)]);
   guard(async () => {
     if (S.log?.id !== id) S.log = { id, rows: await S.store.log(pid, `docs/${id}.html`) };
     list.replaceChildren(...(S.log.rows.length ? S.log.rows.map(row) : [h('p.note', {}, '保存した版なし')]));
@@ -533,7 +566,7 @@ async function openHistory(i) {
   const paint = () => {
     const show2 = S.hist.on && base;
     setBase(S.hist.ed.view, show2 ? base : null);
-    drawBanner([h('span', {}, `${when(v.at)} の版：${v.message.split('\n')[0]}`),
+    drawBanner([h('span', {}, `${when(v.at)} の版${noteOf(v) && `：${noteOf(v)}`}`),
       prev ? h('button', { class: S.hist.on ? 'on' : '', onclick: () => { S.hist.on = !S.hist.on; paint(); } }, '直前の版との差分') : h('small', {}, '最初の版'), show2 && jump(() => S.hist.ed),
       h('button', { disabled: !prev, onclick: guard(() => openHistory(i + 1)) }, '古い版'), h('button', { disabled: !i, onclick: guard(() => openHistory(i - 1)) }, '新しい版'),
       h('button', { title: '現在の文書をこの版の内容に置き換え（過去の版は残存）', onclick: restore }, 'この版を復元'), h('button.main', { onclick: () => closeHistory() }, '編集に戻る')]);

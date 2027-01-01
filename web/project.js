@@ -6,9 +6,10 @@ import { splitBlocks, joinBlocks, merge3, newId, toLines, parseJSON, writtenUnit
 import { STYLE } from './format.js';
 import { mergeFiles, mergeComments } from '../src/core/merge.js';
 import { guideFiles } from '../src/core/guide.js';
+import { describe } from '../src/core/changes.js';
 import { addDays, dayKey, totalPoints } from '../src/core/points.js';
 
-export const NO_MESSAGE = 'コメントはありません';
+export const NO_MESSAGE = 'コメントはありません'; // 以前の版が、メモのない保存に付けた文。一覧には出さない
 const docPath = (id) => `docs/${id}.html`, comPath = (id) => `comments/${id}.json`;
 const EMPTY = () => `<p id="${newId()}"></p>\n`;
 
@@ -118,7 +119,8 @@ export class Project {
         const at = base; // AI 向けの説明は、保存のついでに追加・更新する
         for (const [p, t] of guideFiles(parseJSON(mine.get('project.json'), {}).title || this.id, (p) => at.get(p))) change.set(p, t);
         try {
-          sha = await this.store.commit(this.id, head, change, message || NO_MESSAGE);
+          const now = mine, { docs } = parseJSON(mine.get('project.json'), {});
+          sha = await this.store.commit(this.id, head, change, message || describe((p) => at.get(p), (p) => now.get(p), docs || []));
           mine = new Map([...mine, ...change]);
           break;
         } catch (e) {

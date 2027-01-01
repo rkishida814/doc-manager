@@ -8,6 +8,7 @@ import { splitBlocks, joinBlocks, plainOf, newId, toLines, parseJSON, levelsOf, 
 import { unitsOf } from '../src/core/text.js';
 import { guideFiles, RUN, LIMIT } from '../src/core/guide.js';
 import { addDays, dayKey } from '../src/core/points.js';
+import { describe } from '../src/core/changes.js';
 
 const USAGE = `doc は「${RUN}」の略
 
@@ -162,16 +163,8 @@ const saveComments = (d, list) => { mkdirSync('comments', { recursive: true }); 
 
 // 保存の記録。コマンドに説明を書かずに済むよう、前の保存との違いから作る（コマンドが毎回同じなら、AI のアプリでの実行の許可が一度で済む）
 function summary() {
-  const old = (p) => quiet('git', ['show', `HEAD:${p}`], { maxBuffer: 5e7 }), ids = (l) => l.flatMap((c) => (c.replies || []).map((r) => r.id));
-  let c = 0, r = 0, n = 0;
-  for (const d of docs) {
-    const a = parseJSON(old(comPath(d)), []), b = comments(d), had = new Set(a.map((x) => x.id)), re = new Set(ids(a));
-    c += b.filter((x) => !had.has(x.id)).length;
-    r += ids(b).filter((x) => !re.has(x)).length;
-    const was = new Map(splitBlocks(old(d.file)).map((x) => [x.id, plainOf(x.val)])), now = new Set(d.blocks.map((x) => x.id));
-    n += d.blocks.filter((x) => was.get(x.id) !== plainOf(x.val)).length + [...was.keys()].filter((x) => !now.has(x)).length;
-  }
-  return `AI：${[c && `コメント ${c} 件`, r && `返信 ${r} 件`, n && `本文 ${n} 段落`].filter(Boolean).join('、') || '編集'}`;
+  const old = (p) => quiet('git', ['show', `HEAD:${p}`], { maxBuffer: 5e7 }), now = (p) => (existsSync(p) ? readFileSync(p, 'utf8').trim() : '');
+  return `AI：${describe(old, now, docs)}`;
 }
 
 // 見出しの id ならその節、段落の id ならその段落

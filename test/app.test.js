@@ -63,7 +63,8 @@ test('作る → 書く → 保存 → 版の差分 → 戻す', async () => {
   hover('save'); await wait(); click('差分を表示'); await wait(50); // 保存済みでも、ひとつ前の版と比べる
   assert.equal($('.ProseMirror .ins').textContent, 'quickly');
   hover('save'); await wait();
-  assert.match($('.pop').textContent, /コメントはありません.*1 回目.*プロジェクトを作成/s);
+  assert.match($('.pop').textContent, /本文 1 段落.*1 回目.*プロジェクトを作成/s);
+  assert.doesNotMatch($('.pop').textContent, /コメントはありません/);
   await A.openHistory(0);
   assert.equal($('.scroll:not([hidden]) .ins').textContent, 'quickly');
   await A.openHistory(1);

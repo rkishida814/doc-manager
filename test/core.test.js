@@ -45,3 +45,18 @@ test('ポイント', () => {
   assert.deepEqual(addDays(addDays({}, { d: { login: 1, ai: 2 } }), { d: { login: 1, ai: 2 } }, -1), {});
   assert.equal(writtenUnits(L({ a: 'x y' }), L({ a: 'x z y', b: 'あいう' })), 5);
 });
+test('保存の記録に、変更の内容を書く', async () => {
+  const { describe } = await import('../src/core/changes.js'), docs = [{ id: 'm', title: 'M' }];
+  const html = '<h1 id="h">2.4 Statistics</h1>\n<p id="a">One two.</p>\n<h1 id="k">3 Results</h1>\n<p id="b">Three.</p>\n', com = [{ id: 'c1', text: 'x', replies: [] }];
+  const say = (text, list, more = {}) => { const f = { 'docs/m.html': text, 'comments/m.json': JSON.stringify(list), ...more }; return (p) => f[p]; };
+  const was = say(html, com), go = (text, list, more) => describe(was, say(text, list, more), docs);
+  assert.equal(go(html.replace('two', 'six'), com), '本文 1 段落（2.4 Statistics）');
+  assert.equal(go(html.replace('two', 'six').replace('<p id="b">Three.</p>\n', ''), com), '本文 2 段落（2.4 Statistics ほか 1 節）');
+  assert.equal(go(html.replace('two', '<span data-c="c2">two</span>'), [...com, { id: 'c2', text: 'y' }]), 'コメント 1 件');
+  assert.equal(go(html.replace('two', '<b>two</b>'), [{ ...com[0], resolved: true, replies: [{ id: 'r', text: 'z' }] }]), '書式 1 段落、返信 1 件、解決済み 1 件');
+  assert.equal(go(html, []), 'コメント削除 1 件');
+  assert.equal(go(html, com, { 'library.json': '[1]' }), '文献リスト');
+  assert.equal(go(html, com, { 'project.json': '{}' }), '文書の設定');
+  assert.equal(go(html, com), 'ポイントの記録');
+  assert.equal(describe(() => undefined, say(html, []), docs), '文書「M」を追加');
+});

@@ -174,7 +174,6 @@ dialog:has(.levels) { width: min(720px, 94vw); }
 .side-comments { zoom: var(--cz, 1); }
 .viewer { width: 46%; min-width: 320px; background: #fff; border-left: 1px solid var(--line); display: flex; flex-direction: column; resize: horizontal; overflow: hidden; }
 .side-tabs { display: flex; gap: 6px; align-items: center; position: sticky; top: -12px; z-index: 1; background: #fafafa; margin: -12px -12px 10px; padding: 10px 12px; border-bottom: 1px solid var(--line); } .side-tabs .on { background: var(--text); color: #fff; }
-.side-ai { display: flex; gap: 6px; align-items: center; margin-bottom: 10px; flex-wrap: wrap; } .side-ai button { font-size: 12px; padding: 3px 8px; }
 .side > [hidden] { display: none; }
 .tocrow { position: relative; border-radius: 6px; } .tocrow.on, .tocrow:hover { background: #eceef1; } .tocrow .item { width: 100%; overflow-wrap: anywhere; } .tocrow .item:hover { background: none; border-color: transparent; }
 .toc-acts { position: absolute; right: 2px; top: 1px; display: flex; background: #eceef1; border-radius: 6px; box-shadow: -8px 0 8px #eceef1; opacity: 0; pointer-events: none; } .tocrow:hover .toc-acts, .tocrow:focus-within .toc-acts { opacity: 1; pointer-events: auto; }

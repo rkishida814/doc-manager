@@ -8,9 +8,6 @@ import path from 'node:path';
 
 process.env.GITHUB_CLIENT_ID = process.env.GITHUB_CLIENT_SECRET = process.env.SESSION_SECRET = 'test-secret';
 process.env.BASE_URL = 'https://example.test';
-delete process.env.GEMINI_API_KEY;
-delete process.env.OPENAI_API_KEY;
-delete process.env.ANTHROPIC_API_KEY;
 
 const { handle } = await import('../server.js');
 const { GitHubStore } = await import('../web/store.js');
@@ -154,7 +151,7 @@ test('GitHubStore：まとめリポジトリ（1 リポジトリ＋フォルダ�
     ['comments/m.json', '[]\n'],
   ]), { mode: 'hub' });
   assert.equal(id2, 'ryo/doc-manager-projects::second');
-  assert.equal(gh.repos.size, 2); // solo-paper + doc-manager-projects のみ
+  assert.equal(gh.repos.size, 2);
 
   const list = await store.list();
   assert.equal(list.length, 3);
@@ -246,49 +243,6 @@ test('リモート MCP サーバー：トークン発行・一覧・閲覧・コ
   assert.match((await call('read', { project: 'whisker-paper', id: 'h1' })).content[0].text, /Cooling rate/);
   const del = await call('delete_block', { project: 'whisker-paper', block_id: newBid });
   assert.ok(!del.isError);
-});
-
-test('アプリ内蔵 AI 中継（/api/ai/status・/api/ai・SSRF 防御）', async () => {
-  const seen = [];
-  globalThis.fetch = async (url, init = {}) => {
-    seen.push({ url: String(url), headers: init.headers, body: JSON.parse(String(init.body || '{}')) });
-    if (String(url).includes('generativelanguage.googleapis.com')) {
-      return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: '単位表記を統一してください。' }] } }] }), { headers: { 'content-type': 'application/json' } });
-    }
-    if (String(url).includes('api.openai.com')) {
-      return new Response(JSON.stringify({ choices: [{ message: { content: '主語を明確にしてください。' } }] }), { headers: { 'content-type': 'application/json' } });
-    }
-    if (String(url).includes('api.anthropic.com')) {
-      return new Response(JSON.stringify({ content: [{ type: 'text', text: '根拠の文献を追加してください。' }] }), { headers: { 'content-type': 'application/json' } });
-    }
-    return new Response('{}', { status: 404 });
-  };
-
-  const st = JSON.parse((await go('GET', '/api/ai/status')).body);
-  assert.equal(st.available, false);
-  assert.equal(st.local, false);
-
-  // X-Doc-Manager ヘッダーなしは 403
-  assert.equal((await go('POST', '/api/ai', {}, '{}')).code, 403);
-
-  // 公開モード（OAUTH）では任意 baseUrl を拒否（SSRF 防止）
-  const ssrf = await go('POST', '/api/ai', X, JSON.stringify({ provider: 'openai', baseUrl: 'http://169.254.169.254/latest', apiKey: 'k', action: 'review', context: { quote: 'x' } }));
-  assert.equal(ssrf.code, 400);
-  assert.match(JSON.parse(ssrf.body).message, /ローカル起動時のみ/);
-
-  // Gemini / OpenAI / Anthropic それぞれの中継
-  const g = await go('POST', '/api/ai', X, JSON.stringify({ provider: 'gemini', apiKey: 'gk', action: 'review', context: { title: 'P', quote: '800 C', paragraph: 'Heated at 800 C.' } }));
-  assert.equal(g.code, 200);
-  assert.equal(JSON.parse(g.body).text, '単位表記を統一してください。');
-
-  const o = await go('POST', '/api/ai', X, JSON.stringify({ provider: 'openai', apiKey: 'ok', action: 'reply', context: { thread: [{ author: 'ryo', text: '直しました' }] } }));
-  assert.equal(o.code, 200);
-  assert.equal(JSON.parse(o.body).text, '主語を明確にしてください。');
-
-  const a = await go('POST', '/api/ai', X, JSON.stringify({ provider: 'anthropic', apiKey: 'ak', action: 'review', context: { quote: 'claim' } }));
-  assert.equal(a.code, 200);
-  assert.equal(JSON.parse(a.body).text, '根拠の文献を追加してください。');
-  assert.equal(seen.length, 3);
 });
 
 test('bin/doc.js：まとめリポジトリ内のサブフォルダ（projects/<slug>/）でもそのまま動く', () => {

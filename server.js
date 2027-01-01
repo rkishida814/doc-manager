@@ -9,7 +9,6 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { makeMcpToken, readMcpToken, processMcpMessage } from './src/server/mcp.js';
-import { callAi, serverAiInfo } from './src/server/ai.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 if (existsSync(path.join(ROOT, '.env'))) {
@@ -110,19 +109,6 @@ export async function handle(req, res) {
     if (!r.ok) return json(res, 401, { local: !OAUTH });
     const x = await r.json();
     return json(res, 200, { login: x.login, name: x.name || x.login, avatar: x.avatar_url });
-  }
-  if (p === '/api/ai/status' && req.method === 'GET') {
-    return json(res, 200, serverAiInfo(process.env, !OAUTH));
-  }
-  if (p === '/api/ai' && req.method === 'POST') {
-    if (req.headers['x-doc-manager'] !== '1') return json(res, 403, {});
-    let body;
-    try { body = JSON.parse((await readBody(req)).toString('utf8')); } catch { return json(res, 400, { message: 'リクエストの形式が不正です' }); }
-    try {
-      return json(res, 200, await callAi(body, { env: process.env, allowCustomBaseUrl: !OAUTH }));
-    } catch (e) {
-      return json(res, 400, { message: e.message || 'AI の呼び出しに失敗しました' });
-    }
   }
   if (p === '/api/mcp/token' && req.method === 'POST') {
     if (!token) return json(res, 401, { message: 'GitHub にログインしてください' });

@@ -17,7 +17,7 @@ import * as files from './files.js';
 import { newId, nameOf } from '../src/core/blocks.js';
 import { repoName } from '../src/core/guide.js';
 import { RULES, dayKey, dayPoints, addDays } from '../src/core/points.js';
-import { requestAi, aiAuthorFor, openAiSettings, openMcpDialog } from './ai.js';
+import { openMcpDialog } from './mcp.js';
 
 const app = document.getElementById('app');
 const S = {
@@ -95,7 +95,6 @@ async function projects() {
   app.replaceChildren(h('div.projects', {},
     h('header', {}, h('h1', {}, 'プロジェクト一覧'), h('span.note', {}, `${S.me.name} の合計`), h('span.total', {}, pt(list.reduce((s, x) => s + x.points, 0))),
       !S.me.trial && h('button', { onclick: guard(openMcpDialog) }, 'AI 連携 (MCP)'),
-      h('button', { onclick: guard(openAiSettings) }, 'AI 設定'),
       h('button.main', { onclick: guard(create) }, '新規プロジェクト'), h('button', { onclick: out }, S.me.trial ? 'ログイン画面へ' : 'ログアウト')),
     list.length
       ? h('div.cards', {}, list.map((x) => h('button.card', { onclick: () => { location.hash = `/${x.id}`; } },
@@ -188,9 +187,9 @@ function backToPlace() {
 function build() {
   ui = {
     tabs: h('div.tabs'), status: h('span.status'), points: h('button.plain', { onclick: showPoints, title: 'ポイントの内訳' }),
-    stage: h('div.stage'), saving: h('div.saving', { hidden: true, role: 'status' }, h('span.spin'), '保存中…'), box: h('aside.side'), sideTabs: h('div.side-tabs'), sideAi: h('div.side-ai'), toc: h('div.side-toc'), side: h('div.side-comments'), viewer: h('aside.viewer', { hidden: true }), banner: h('div.banner', { hidden: true }), tools: h('div.tools'),
+    stage: h('div.stage'), saving: h('div.saving', { hidden: true, role: 'status' }, h('span.spin'), '保存中…'), box: h('aside.side'), sideTabs: h('div.side-tabs'), toc: h('div.side-toc'), side: h('div.side-comments'), viewer: h('aside.viewer', { hidden: true }), banner: h('div.banner', { hidden: true }), tools: h('div.tools'),
   };
-  ui.box.append(ui.sideTabs, ui.sideAi, ui.toc, ui.side);
+  ui.box.append(ui.sideTabs, ui.toc, ui.side);
   ui.grip = sideGrip();
   ui.ruler = createRuler({
     area: () => S.eds.get(S.cur)?.el,
@@ -780,8 +779,7 @@ function placeTools(x, y) {
     h('div.tb-row.tb-acts', {},
       act('comment', 'コメント', keys('選択範囲にコメント（⌘⌥M）'), () => newComment()), act('cite', '引用', keys('文献の引用を挿入（⌘⇧E）'), guard(insertCite)),
       act('link', S.linking && S.linking.doc !== S.cur ? 'ここに紐付け' : '紐付け', '別の文書の対応箇所と紐付け', guard(linkPassage)),
-      act('ai', 'AI', '選択段落と目次を AI 用にコピー', guard(copyForAI)),
-      act('ai', 'AI レビュー', '選択範囲をアプリ内蔵の AI でレビューしてコメントを追加', guard(aiReviewSelection))));
+      act('ai', 'AI', '選択段落と目次を AI 用にコピー', guard(copyForAI))));
   box.replaceChildren(h('span.tb-pen', { title: '書式' }, icon(ICONS.pen)), main, extra);
   const shown = box.classList.contains('on');
   box.classList.add('on');
@@ -801,18 +799,11 @@ function setSide(name) {
   S.side = name;
   localStorage.side = name;
   ui.box.hidden = ui.grip.hidden = !name;
-  ui.sideAi.hidden = name !== 'comments';
   ui.toc.hidden = name !== 'toc';
   ui.side.hidden = name !== 'comments';
   ui.sideTabs.replaceChildren(...[['toc', '目次'], ['comments', 'コメント']].map(([k, t]) => h('button', { class: k === name ? 'on' : '', onclick: () => setSide(k) }, t)),
-    h('button.plain', { style: 'margin-left:auto', title: 'パネルを閉じる', 'aria-label': 'パネルを閉じる', onclick: () => setSide('') }, '×'));
-  if (name === 'comments') {
-    ui.sideAi.replaceChildren(
-      h('button', { title: '未解決コメントの続きを AI に確認させて返信を追加', onclick: guard((ev) => aiCheckPendingReplies(ev.currentTarget)) }, 'AI で確認'),
-      h('button.plain', { title: '内蔵 AI のプロバイダー・モデル・API キー設定', onclick: guard(openAiSettings) }, 'AI 設定'),
-      !S.me.trial && h('button.plain', { title: '外部 AI（Claude・Antigravity 等）との MCP 連携', onclick: guard(openMcpDialog) }, 'MCP'),
-    );
-  }
+    !S.me.trial && h('button.plain', { style: 'margin-left:auto', title: '外部 AI（Antigravity・Claude 等）との MCP 連携', onclick: guard(openMcpDialog) }, 'MCP'),
+    h('button.plain', { style: S.me.trial ? 'margin-left:auto' : '', title: 'パネルを閉じる', 'aria-label': 'パネルを閉じる', onclick: () => setSide('') }, '×'));
   ui.stage.classList.toggle('show-comments', name === 'comments');
   pops.toggle('comment', name === 'comments');
   pops.toggle('toc', name === 'toc');
@@ -917,7 +908,6 @@ function drawComments() {
         c.resolved && nav, past,
         past || c.resolved ? say(all.at(-1)) : h('div.say', { style: hue(c) }, h('div.body', {}, c.text)), box,
         h('div.row', {}, h('button.plain', { onclick: reply }, '返信'),
-          h('button.plain', { title: 'このスレッドの続きを内蔵 AI に返信させる', onclick: guard((ev) => aiReplyThread(c, ev.currentTarget)) }, 'AI に返信'),
           h('button.plain', { onclick: () => { c.resolved = !c.resolved; unfolded.delete(c.id); done(); } }, c.resolved ? '未解決に戻す' : '解決済み'),
           mine && h('button.plain', { onclick: () => { S.p.comments.set(doc, S.p.comments.get(doc).filter((x) => x !== c)); ed().removeMark('comment', c.id); done(); } }, '削除'))));
   };
@@ -1152,90 +1142,6 @@ async function exportWord() {
 }
 
 /* ---------- AI ---------- */
-function outlineText() {
-  return ed().headings().map((x) => `${'  '.repeat(x.depth)}${x.text}`).join('\n');
-}
-function threadContext(c) {
-  const e = ed();
-  let paragraph = '', quote = '';
-  e.doc.forEach((n) => {
-    let hit = false, q = '';
-    n.descendants((ch) => {
-      if (ch.isText && ch.marks.some((m) => m.type.name === 'comment' && m.attrs.id === c.id)) { hit = true; q += ch.text; }
-    });
-    if (hit) { paragraph = n.textContent; quote = q; }
-    else if (!paragraph && c.spot?.b && n.attrs.id === c.spot.b) paragraph = n.textContent;
-  });
-  const all = [c, ...(c.replies || [])];
-  return {
-    title: S.p.meta.title,
-    docTitle: meta().title,
-    outline: outlineText(),
-    paragraph,
-    quote,
-    thread: all.map((m) => ({ author: nameOf(m), text: m.text })),
-  };
-}
-async function aiReviewSelection() {
-  const e = ed(), { from, to } = e.view.state.selection;
-  if (from === to) { toast('レビュー対象となる文字を選択してください'); return; }
-  const doc = S.cur, at = e.track(from, to), quote = e.doc.textBetween(from, to, ' ').trim();
-  const blocks = [];
-  e.doc.nodesBetween(from, to, (n, _, parent) => { if (parent === e.doc) blocks.push(n.textContent); return false; });
-  hideTools();
-  setComments(true);
-  toast('AI がレビュー中…', 30000);
-  try {
-    const r = await requestAi({
-      action: 'review',
-      context: { title: S.p.meta.title, docTitle: meta(doc).title, outline: outlineText(), paragraph: blocks.join('\n'), quote },
-    });
-    if (!r) return;
-    if (at.from === at.to) { toast('レビュー対象の文章が削除されています'); return; }
-    const id = newId('c'), me = aiAuthorFor(S.p, r.model, r.provider);
-    S.p.comments.get(doc).push({ id, author: me.author, by: me.by, model: me.model, at: new Date().toISOString(), text: r.text, replies: [] });
-    e.addMark('comment', id, at.from, at.to);
-    S.p.count('ai', 1);
-    S.com = id;
-    S.p.draftSoon();
-    drawComments();
-    status();
-    showThread(id);
-    toast(`AI（${r.model}）がレビューコメントを追加`);
-  } finally { e.tracked.delete(at); }
-}
-async function aiReplyThread(c, btn) {
-  const label = btn?.textContent;
-  if (btn) { btn.disabled = true; btn.textContent = 'AI 応答中…'; }
-  try {
-    const r = await requestAi({ action: 'reply', context: threadContext(c) });
-    if (!r) return false;
-    const me = aiAuthorFor(S.p, r.model, r.provider);
-    (c.replies ||= []).push({ id: newId('c'), author: me.author, by: me.by, model: me.model, at: new Date().toISOString(), text: r.text });
-    S.p.count('ai', 1);
-    S.p.draftSoon();
-    status();
-    drawComments();
-    toast(`AI（${r.model}）が返信`);
-    return true;
-  } finally { if (btn) { btn.disabled = false; btn.textContent = label; } }
-}
-async function aiCheckPendingReplies(btn) {
-  const list = threads().map((x) => x.c).filter((c) => !c.resolved && !/^AI\b/.test(([c, ...(c.replies || [])].at(-1)?.author) || ''));
-  if (!list.length) { toast('確認待ちのコメント（自分が最後に投稿した未解決コメント）はありません'); return; }
-  const label = btn?.textContent;
-  if (btn) { btn.disabled = true; btn.textContent = `確認中 (0/${list.length})…`; }
-  let doneCount = 0;
-  try {
-    for (const c of list) {
-      if (btn) btn.textContent = `確認中 (${doneCount + 1}/${list.length})…`;
-      const ok = await aiReplyThread(c);
-      if (!ok) break;
-      doneCount++;
-    }
-    if (doneCount) toast(`AI が ${doneCount} 件のコメントを確認して返信しました`);
-  } finally { if (btn) { btn.disabled = false; btn.textContent = label; } }
-}
 async function copyForAI() {
   const e = ed(), { from, to } = e.view.state.selection, hs = e.headings(), blocks = [];
   e.doc.nodesBetween(from, to, (n, _, parent) => { if (parent === e.doc) blocks.push(n); return false; });
@@ -1252,5 +1158,5 @@ async function copyForAI() {
 }
 
 const panel = (name) => pops.showPanel(name);
-export { S, ed, show, save, trial, create, placeTools, openHistory, startReading, stopReading, setComments, setSide, showCite, askImport, panel, openAiSettings, openMcpDialog, aiReviewSelection, aiReplyThread, aiCheckPendingReplies }; // 自動の確認で使う
+export { S, ed, show, save, trial, create, placeTools, openHistory, startReading, stopReading, setComments, setSide, showCite, askImport, panel, openMcpDialog }; // 自動の確認で使う
 if (!window.__TEST__) guard(start)();

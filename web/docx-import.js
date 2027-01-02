@@ -66,8 +66,10 @@ export async function fromDocx(file, library, known) {
       const jc = JC[val(kid(pr, 'jc'))], ind = kid(pr, 'ind'), sp = kid(pr, 'spacing');
       if (jc) o.align = jc;
       if (ind) {
-        const get = (...ks) => { for (const k of ks) { const c = val(ind, `${k}Chars`); if (+c) return r2(+c / 100); } for (const k of ks) { const v = val(ind, k); if (v !== null) return tw(v); } return ks.some((k) => val(ind, `${k}Chars`) !== null) ? 0 : null; };
-        const left = get('left', 'start'), right = get('right', 'end'), first = get('firstLine'), hang = get('hanging');
+        const get = (...ks) => { for (const k of ks) { const v = val(ind, k); if (v !== null) return tw(v); } for (const k of ks) { const c = val(ind, `${k}Chars`); if (+c) return r2(+c / 100); } return ks.some((k) => val(ind, `${k}Chars`) !== null) ? 0 : null; };
+        const right = get('right', 'end'), first = get('firstLine'), hang = get('hanging');
+        let left = get('left', 'start');
+        if (left && hang && val(ind, 'left') === null && val(ind, 'start') === null) left = r2(left + hang); // 文字数だけの指定には、ぶら下げの分が入っていない
         if (left !== null) o.left = Math.max(0, left);
         if (right !== null) o.right = Math.max(0, right);
         if (hang) o.first = -hang; else if (first !== null || hang !== null) o.first = first || 0;

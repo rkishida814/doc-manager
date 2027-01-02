@@ -13,9 +13,9 @@ const JC = { left: 'left', center: 'center', right: 'right', justify: 'both' };
 const fonts = (latin, ja) => `<w:rFonts w:ascii="${esc(latin)}" w:hAnsi="${esc(latin)}" w:eastAsia="${esc(ja)}" w:cs="${esc(latin)}"/>`;
 // 段落の設定。d は書く必要のある項目、e は効いている値、size は字下げの 1 文字の大きさ
 function layout(d, e, size) {
-  const has = (...ks) => ks.some((k) => d[k] !== undefined), pos = (k, v) => `w:${k}="${Math.round(v * size * 20)}" w:${k}Chars="${Math.round(v * 100)}"`;
+  const has = (...ks) => ks.some((k) => d[k] !== undefined), pos = (k, v, chars = v) => `w:${k}="${Math.round(v * size * 20)}" w:${k}Chars="${Math.round(chars * 100)}"`; // Word の leftChars は、ぶら下げの分を含まない（left は含む）
   return (has('before', 'after', 'line') ? `<w:spacing w:before="${Math.round(e.before * 240)}" w:after="${Math.round(e.after * 240)}" w:line="${Math.round(e.line * 240)}" w:lineRule="auto"/>` : '')
-    + (has('left', 'right', 'first') ? `<w:ind ${pos('left', e.left)} ${pos('right', e.right)} ${e.first < 0 ? pos('hanging', -e.first) : pos('firstLine', e.first)}/>` : '')
+    + (has('left', 'right', 'first') ? `<w:ind ${pos('left', e.left, e.left + Math.min(0, e.first))} ${pos('right', e.right)} ${e.first < 0 ? pos('hanging', -e.first) : pos('firstLine', e.first)}/>` : '')
     + (has('align') ? `<w:jc w:val="${JC[e.align]}"/>` : '');
 }
 // o は、段落・範囲の設定から来る文字の書式（文字ごとの書式が優先）

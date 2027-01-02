@@ -82,6 +82,10 @@ test('文献リストのインデントが、Word との往復で残る', async 
     for (const [p, x] of Object.entries(files)) zip.file(p, x);
     return (await fromDocx(await zip.generateAsync({ type: 'nodebuffer' }), new Map())).text.trim().split('\n').pop().replace(/ id="[^"]*"/, '');
   };
+  const ind = (fmt) => docxParts(parseDoc(`<p id="a">x<cite data-refs="r1"></cite></p>\n<div id="b" data-bib="1"${fmt}></div>\n`), { library: lib() })['word/document.xml'].match(/<w:ind [^>]*w:hanging=[^>]*>/)[0];
+  const num = (x, k) => +x.match(new RegExp(`w:${k}="(-?\\d+)"`))[1], a = ind(''), b = ind(' data-fmt="left:5;first:-4"');
+  assert.equal(num(a, 'left'), num(a, 'hanging')); assert.equal(num(a, 'leftChars'), 0); // 番号は左端。Word は、leftChars にぶら下げの分を加えて表示する
+  assert.deepEqual([num(b, 'leftChars'), num(b, 'hangingChars')], [100, 400]);
   assert.equal(await trip(''), '<div data-bib="1"></div>');
   assert.equal(await trip(' data-fmt="left:5;first:-4"'), '<div data-bib="1" data-fmt="left:5;first:-4"></div>');
 });

@@ -120,7 +120,7 @@ export function docxParts(doc, { style: given, levels = DEFAULT_LEVELS, library,
   // レイアウトレベルを Word の組み込みの見出しにする。付けた名前は別名（aliases）に入れる
   const headStyle = (id, name, l, k) => {
     const e = { ...style, ...levelStyle(levels, l.id) };
-    return `<w:style w:type="paragraph" w:styleId="${id}"><w:name w:val="${name}"/><w:aliases w:val="${esc(l.name.replace(/,/g, ' '))}"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:keepNext/>${layout(e, e, style.size)}${k ? `<w:outlineLvl w:val="${k - 1}"/>` : ''}</w:pPr>${rPr([], '', { ...e, latin: undefined }) || ''}</w:style>`;
+    return `<w:style w:type="paragraph" w:styleId="${id}"><w:name w:val="${name}"/><w:aliases w:val="${esc(l.name.replace(/,/g, ' '))}"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr>${layout(e, e, style.size)}${k ? `<w:outlineLvl w:val="${k - 1}"/>` : ''}</w:pPr>${rPr([], '', { ...e, latin: undefined }) || ''}</w:style>`;
   };
   const head = levels.filter((l) => l.id === 't').map((l) => headStyle('Title', 'Title', l, 0)).join('') + names.slice(0, 9).map((l, i2) => headStyle(`Heading${i2 + 1}`, `heading ${i2 + 1}`, l, i2 + 1)).join('');
   const files = {

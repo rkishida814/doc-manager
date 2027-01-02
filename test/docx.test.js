@@ -33,6 +33,7 @@ test('Word に書き出して読み戻す', async () => {
   const files = docxParts(parseDoc(T), { style: { latin: 'Times New Roman', ja: 'MS Mincho', size: 12, line: 1.5 }, library: lib(), comments });
   const zip = new JSZip();
   for (const [p, x] of Object.entries(files)) { const d = new DOMParser().parseFromString(x, 'application/xml'); assert.equal(d.getElementsByTagName('parsererror').length, 0, p); zip.file(p, x); }
+  assert.doesNotMatch(Object.values(files).join(''), /<w:(keepNext|keepLines|pageBreakBefore|suppressLineNumbers)\b/); // Word で、段落の左に黒い四角が出る設定
   const buf = await zip.generateAsync({ type: 'nodebuffer' });
   if (process.env.OUT) writeFileSync(process.env.OUT, buf);
   const L = new Map(), r = await fromDocx(buf, L);

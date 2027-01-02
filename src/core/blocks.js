@@ -73,7 +73,7 @@ export function writtenUnits(oldText, newText) {
 
 // 別に作られた原稿（Word から読み込んだものなど）に、元の原稿の id を割り当てる。これで段落ごとの差分が出せる
 export function alignIds(oldBlocks, newBlocks) {
-  const O = oldBlocks.map((b) => plainOf(b.val)), N = newBlocks.map((b) => plainOf(b.val));
+  const key = (b) => (b.tag === 'hr' ? '\f' : plainOf(b.val)), O = oldBlocks.map(key), N = newBlocks.map(key);
   const ids = new Array(N.length).fill(null);
   const n = O.length, m = N.length;
   const L = Array.from({ length: n + 1 }, () => new Uint32Array(m + 1));

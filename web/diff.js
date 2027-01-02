@@ -78,7 +78,7 @@ export function computeDiff(doc, base, prev) {
   let last = null;
   base.forEach((n) => { if (now.has(n.attrs.id)) last = n.attrs.id; else gone.set(last, [...(gone.get(last) || []), n]); });
   const putGone = (id, pos) => (gone.get(id) || []).forEach((n, i) => {
-    const text = n.type.name === 'bibliography' ? '（文献リスト）' : n.textContent;
+    const text = n.type.name === 'bibliography' ? '（文献リスト）' : n.type.name === 'pagebreak' ? '（改ページ）' : n.textContent;
     if (!text.trim()) return;
     changes.push(pos);
     if (!quick) decos.push(Decoration.widget(pos, delBlock(text), { side: -10 + i * 0.01, key: `g${n.attrs.id}:${text}`, ignoreSelection: true }));

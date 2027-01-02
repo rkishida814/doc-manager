@@ -279,7 +279,7 @@ const run = {
   },
   set() {
     const { d, i, b } = locate(args[0]);
-    if (b.tag === 'table' || b.tag === 'div') fail('表と文献リストは、アプリの画面で編集してください');
+    if (['table', 'div', 'hr'].includes(b.tag)) fail('表・文献リスト・改ページは、アプリの画面で編集してください');
     let html = stdin().replace(/\n/g, ' ');
     const m = html.match(/^<(p|h[1-5])\b[^>]*>(.*)<\/\1>$/);
     if (m) [, , html] = m;

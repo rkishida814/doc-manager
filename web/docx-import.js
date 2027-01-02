@@ -176,7 +176,8 @@ export async function fromDocx(file, library, known) {
       } else if (c.localName === 'instrText') { if (field) field.code += c.textContent; } else if (field && (field.done || !field.show)) continue; // 引用の番号はアプリが付け直す
       else if (c.localName === 't') h += escapeHTML(c.textContent);
       else if (c.localName === 'tab') h += '\t';
-      else if (c.localName === 'br' && val(c, 'type') !== 'page') h += '<br>';
+      else if (c.localName === 'br' && val(c, 'type') === 'page') h += '\f'; // 段落を作るときに、改ページとして分ける
+      else if (c.localName === 'br') h += '<br>';
       else if (c.localName === 'noBreakHyphen') h += '‑';
       else if (c.localName === 'sym') { h += '□'; miss('記号フォントの文字'); } else if (['drawing', 'pict', 'object'].includes(c.localName)) { h += '[図]'; miss('図'); } else if (['footnoteReference', 'endnoteReference'].includes(c.localName)) miss('脚注');
     }
@@ -218,12 +219,19 @@ export async function fromDocx(file, library, known) {
     }
     return h;
   };
-  const para = (p, inCell) => {
+  const para = (p, inCell) => paraOf(p, inCell).join('');
+  const paraOf = (p, inCell) => {
     const n = inCell ? null : levelOf(p), lv = n === null ? null : lvId.get(n) ?? levels[levels.length - 1].id;
     const tag = lv === null ? 'p' : tagOfLevel(lv), head = lv === null ? null : headText(p);
     const { align, ...fmt } = diffFmt({ ...layoutOf(p), ...head }, inCell ? CELL : lv === null ? style : { ...style, ...levelStyle(levels, lv) }), f = strFmt(fmt);
-    const inner = inlines(p, head), label = inner && labels.get(p);
-    return `<${tag}${inCell ? '' : ` id="${newId()}"`}${align ? ` data-align="${align}"` : ''}${f ? ` data-fmt="${f}"` : ''}${tag === 'h5' ? ` data-lv="${lv}"` : ''}>${label ? `${escapeHTML(label)} ` : ''}${inner}</${tag}>`;
+    const raw = inlines(p, head), parts = inCell ? [raw.replace(/\f/g, '')] : splitAtBreaks(raw), some = (x) => x.replace(/<(?!cite)[^>]*>/g, '').trim();
+    let label = raw && labels.get(p);
+    return parts.flatMap((inner, i) => { // 改ページだけの段落は、空の段落を残さない
+      const keep = parts.length === 1 || some(inner), x = keep ? [wrap(inner)] : [];
+      if (keep) label = '';
+      return i ? [HR(), ...x] : x;
+    });
+    function wrap(inner) { return `<${tag}${inCell ? '' : ` id="${newId()}"`}${align ? ` data-align="${align}"` : ''}${f ? ` data-fmt="${f}"` : ''}${tag === 'h5' ? ` data-lv="${lv}"` : ''}>${label ? `${escapeHTML(label)} ` : ''}${inner}</${tag}>`; }
   };
   const table = (t) => {
     const rows = kids(t, 'tr').map((tr) => { let ci = 0; return kids(tr, 'tc').map((tc) => { const pr = kid(tc, 'tcPr'), cs = +(val(kid(pr, 'gridSpan')) || 1), vm = kid(pr, 'vMerge'); const o = { tc, cs, ci, cont: vm && val(vm) !== 'restart', rs: 1 }; ci += cs; return o; }); });
@@ -231,6 +239,15 @@ export async function fromDocx(file, library, known) {
     return `<table id="${newId()}"><tbody>${rows.map((r) => `<tr>${r.filter((c) => !c.cont).map((c) => `<td${c.cs > 1 ? ` colspan="${c.cs}"` : ''}${c.rs > 1 ? ` rowspan="${c.rs}"` : ''}>${all(c.tc, 'p').map((p) => para(p, true)).join('') || '<p></p>'}</td>`).join('')}</tr>`).filter((x) => x !== '<tr></tr>').join('')}</tbody></table>`;
   };
   const out = [];
+  const HR = () => `<hr id="${newId()}" data-page="1">`, cut = () => { if (out.length && !out.at(-1).startsWith('<hr')) out.push(HR()); };
+  // 段落の設定の「改ページ前」と、次のページから始まるセクション区切りも、改ページとして読む
+  const sects = all(doc, 'sectPr').filter((e) => ['pPr', 'body'].includes(e.parentNode.localName));
+  const before = (p) => { let v = false; for (const pr of [...chainOf(p).map((s) => kid(s, 'pPr')), kid(p, 'pPr')]) { const e = kid(pr, 'pageBreakBefore'); if (e) v = on(e); } return v; };
+  const ln = sects.map((e) => kid(e, 'lnNumType')).find((e) => e && val(e, 'countBy') !== '0');
+  if (ln) {
+    style.lineNo = (val(ln, 'restart') || 'newPage') === 'newPage' ? 'page' : 'all';
+    if (+(val(ln, 'countBy') || 1) > 1) miss(`行番号の間隔（${val(ln, 'countBy')} 行ごと → 1 行ごと）`);
+  }
   let bib = false, skip = 0;
   const putBib = (p) => {
     if (bib) return;
@@ -248,12 +265,16 @@ export async function fromDocx(file, library, known) {
         const depth = all(c, 'fldChar').reduce((s, x) => s + ({ begin: 1, end: -1 }[val(x, 'fldCharType')] || 0), 0);
         if (skip) { skip = Math.max(0, skip + depth); continue; } // 文献リストのフィールドの続き
         if (/Mendeley Bibliography|ZOTERO_BIBL/i.test(code)) { putBib(c); skip = Math.max(0, depth); continue; }
-        out.push(para(c));
+        if (before(c)) cut();
+        const sect = kid(kid(c, 'pPr'), 'sectPr'), ps = paraOf(c);
+        if (!sect || all(c, 'r').length) out.push(...ps); // 区切りだけの空の段落は残さない
+        if (sect && !['continuous', 'nextColumn'].includes(val(kid(sects[sects.indexOf(sect) + 1], 'type')))) cut();
       } else if (c.localName === 'tbl') out.push(table(c));
       else if (c.localName === 'sdt') { if (val(kid(kid(c, 'sdtPr'), 'tag')) === 'MENDELEY_BIBLIOGRAPHY') putBib(all(c, 'p')[0]); else body(kid(c, 'sdtContent')); }
     }
   };
   body(kid(doc.documentElement, 'body'));
+  while (out.at(-1)?.startsWith('<hr')) out.pop();
 
   // 引用スタイルの設定を引き継ぐ
   let mendeley = null;
@@ -264,4 +285,16 @@ export async function fromDocx(file, library, known) {
     try { mendeley = JSON.parse(p.getAttribute('value')); if (mendeley.id) mendeley.id = mendeley.id.replace(/^http:/, 'https:'); } catch { /* 設定が無い */ }
   }
   return { text: out.join('\n') + '\n', comments, style, levels, mendeley, guessed: guess.size, notes: Object.entries(lost).map(([k, n]) => `${k} ${n} か所`) };
+}
+
+// 改ページの文字（\f）で、文字の書式のタグを閉じて開き直しながら分ける
+export function splitAtBreaks(html) {
+  if (!html.includes('\f')) return [html];
+  const parts = [''], open = [];
+  for (const t of html.match(/<[^>]*>|\f|[^<\f]+/g)) {
+    if (t === '\f') { parts[parts.length - 1] += open.map((x) => `</${x.match(/^<(\w+)/)[1]}>`).reverse().join(''); parts.push(open.join('')); continue; }
+    if (t.startsWith('</')) open.pop(); else if (t[0] === '<' && !/^<br/.test(t)) open.push(t);
+    parts[parts.length - 1] += t;
+  }
+  return parts;
 }

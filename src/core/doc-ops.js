@@ -213,7 +213,7 @@ export function applyAddReply(state, { commentId, text, model, session, max = LI
 
 export function applySetBlock(state, { blockId, html }) {
   const { d, i, b } = locateBlock(state, blockId);
-  if (b.tag === 'table' || b.tag === 'div') throw new Error('表と文献リストは、アプリの画面で編集してください');
+  if (['table', 'div', 'hr'].includes(b.tag)) throw new Error('表・文献リスト・改ページは、アプリの画面で編集してください');
   let body = String(html || '').replace(/\s*\r?\n\s*/g, ' ').trim();
   const m = body.match(/^<(p|h[1-5])\b[^>]*>(.*)<\/\1>$/);
   if (m) [, , body] = m;

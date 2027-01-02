@@ -22,9 +22,10 @@ export function describe(old, now, docs) {
     const hit = (blocks, i) => { n.text++; const s = sectionOf(blocks, i); if (s) places.set(s.id, plainOf(s.val)); };
     to.forEach((x, i) => {
       const w = was.get(x.id);
-      if (w === undefined ? plainOf(x.val) : words(w) !== words(x.val)) hit(to, i); else if (w !== undefined && bare(w) !== bare(x.val)) n.format++;
+      if (w === undefined && x.tag === 'hr') n.format++;
+      else if (w === undefined ? plainOf(x.val) : words(w) !== words(x.val)) hit(to, i); else if (w !== undefined && bare(w) !== bare(x.val)) n.format++;
     });
-    from.forEach((x, i) => { if (!is.has(x.id) && plainOf(x.val)) hit(from, i); });
+    from.forEach((x, i) => { if (!is.has(x.id)) { if (x.tag === 'hr') n.format++; else if (plainOf(x.val)) hit(from, i); } });
   }
   const [first] = places.values(), name = first && ([...first].length > 40 ? `${[...first].slice(0, 40).join('')}…` : first);
   const where = name ? `（${name}${places.size > 1 ? ` ほか ${places.size - 1} 節` : ''}）` : '';

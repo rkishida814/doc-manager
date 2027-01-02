@@ -161,3 +161,57 @@ test('Word を閲覧用のページに分ける（改ページ・ヘッダー・
   assert.match(a, /126pt;text-indent:-110\.25pt/);
   assert.match(b, /表示できない形式の画像/); assert.equal(d.notes.length, 1);
 });
+
+test('改ページと行番号が、Word との往復で残る', async () => {
+  const src = '<p id="a">title page</p>\n<hr id="k" data-page="1">\n<p id="b">abstract</p>\n';
+  assert.equal(docText(parseDoc(src)), src);
+  const go = async (style) => {
+    const files = docxParts(parseDoc(src), { style, library: lib() }), zip = new JSZip();
+    for (const [p, x] of Object.entries(files)) zip.file(p, x);
+    return [files['word/document.xml'], await fromDocx(await zip.generateAsync({ type: 'nodebuffer' }), new Map())];
+  };
+  const [x, r] = await go({ lineNo: 'page' });
+  assert.match(x, /<w:br w:type="page"\/>/); assert.match(x, /<w:pgMar [^>]*\/><w:lnNumType w:countBy="1" w:restart="newPage"\/>/); assert.doesNotMatch(x, /pageBreakBefore/);
+  assert.equal(norm(r.text), '<p>title page</p>\n<hr data-page="1">\n<p>abstract</p>\n'); assert.equal(r.style.lineNo, 'page');
+  const [y, q] = await go({ lineNo: 'all' }); assert.match(y, /restart="continuous"/); assert.equal(q.style.lineNo, 'all');
+  const [z, n] = await go({}); assert.doesNotMatch(z, /lnNumType/); assert.equal(n.style.lineNo, undefined);
+});
+test('Word の改ページの、いろいろな書き方を読む', async () => {
+  const P = (x, ppr = '') => `<w:p>${ppr && `<w:pPr>${ppr}</w:pPr>`}${x}</w:p>`, R = (x, b) => `<w:r>${b ? '<w:rPr><w:b/></w:rPr>' : ''}${x}</w:r>`, T2 = (s) => `<w:t>${s}</w:t>`, BR = '<w:br w:type="page"/>';
+  const read = async (body, sect = '') => {
+    const zip = new JSZip();
+    zip.file('word/document.xml', `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${body}<w:sectPr>${sect}</w:sectPr></w:body></w:document>`);
+    const r = await fromDocx(await zip.generateAsync({ type: 'nodebuffer' }), new Map());
+    return [norm(r.text).replace(/ data-fmt="[^"]*"/g, '').replace(/<hr data-page="1">/g, '---').trim().split('\n').join('|'), r];
+  };
+  assert.equal((await read(P(R(T2('a'))) + P(R(BR)) + P(R(T2('b')))))[0], '<p>a</p>|---|<p>b</p>'); // 改ページだけの段落
+  assert.equal((await read(P(R(T2('a')) + R(BR)) + P(R(T2('b')))))[0], '<p>a</p>|---|<p>b</p>'); // 段落の最後
+  assert.equal((await read(P(R(T2('a') + BR + T2('b'), 1)) + P(R(T2('long plain text')))))[0], '<p><b>a</b></p>|---|<p><b>b</b></p>|<p>long plain text</p>'); // 段落の途中
+  assert.equal((await read(P(R(T2('a'))) + P(R(T2('b')), '<w:pageBreakBefore/>')))[0], '<p>a</p>|---|<p>b</p>');
+  assert.equal((await read(P(R(T2('a'))) + P('', '<w:sectPr/>') + P(R(T2('b')))))[0], '<p>a</p>|---|<p>b</p>'); // 次のページから始まるセクション
+  assert.equal((await read(P(R(T2('a')), '<w:sectPr/>') + P(R(T2('b'))), '<w:type w:val="continuous"/>'))[0], '<p>a</p>|<p>b</p>'); // 続けて始まるセクション
+  const [, r] = await read(P(R(T2('a'))), '<w:lnNumType w:countBy="5"/>');
+  assert.equal(r.style.lineNo, 'page'); assert.match(r.notes.join(), /行番号の間隔/);
+});
+test('行番号の振り直し', async () => {
+  const { numberLines } = await import('../web/lineno.js'), no = (rows, h, m) => numberLines(rows, h, m).map((x) => x.no).join(' ');
+  assert.equal(no([{ top: 0, lh: 10, n: 5 }, { top: 50, lh: 10, n: 4 }], 70, 'page'), '1 2 3 4 5 6 7 1 2');
+  assert.equal(no([{ top: 0, lh: 10, n: 5 }, { top: 50, lh: 10, n: 3 }], 70, 'page'), '1 2 3 4 5 1 2 3'); // 1 行だけを前後のページに残さない
+  assert.equal(no([{ top: 0, lh: 10, n: 2 }, { top: 20, lh: 10, n: 1, cut: true }, { top: 30, lh: 10, n: 2 }], 70, 'page'), '1 2 3 1 2');
+  assert.equal(no([{ top: 0, lh: 10, n: 2 }, { top: 20, lh: 30, n: 1, mute: true }, { top: 50, lh: 10, n: 2 }], 70, 'all'), '1 2 3 4');
+  assert.equal(no([{ top: 0, lh: 20, n: 9, tail: 10 }], 70, 'page'), '1 2 3 4 1 2 3 1 2'); // 最後の行は、行間の余分がはみ出してもよい
+  assert.equal(no([{ top: 0, lh: 10, n: 1 }, { top: 10, lh: 200, n: 1, mute: true }, { top: 210, lh: 10, n: 1 }], 70, 'page'), '1 1');
+});
+
+test('改ページの挿入と削除', async () => {
+  const { Editor, insertBreak } = await import('../web/editor.js'), { TextSelection } = await import('../web/vendor/pm.js');
+  const box = document.body.appendChild(document.createElement('div')), ed = new Editor(box, '<p id="a">abcd</p>\n<p id="b">next</p>\n', { library: lib, format: () => ({ style: {}, levels: [] }), editable: () => true });
+  const { view } = ed, at = (p) => view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, p))), put = () => insertBreak(view.state, view.dispatch), look = () => norm(docText(ed.doc)).replace(/<hr data-page="1">/g, '---').trim().split('\n').join('|');
+  const key = (k) => view.someProp('handleKeyDown', (f) => f(view, new dom.window.KeyboardEvent('keydown', { key: k })));
+  at(3); put(); assert.equal(look(), '<p>ab</p>|---|<p>cd</p>|<p>next</p>'); assert.equal(new Set(docText(ed.doc).match(/id="[^"]+"/g)).size, 4);
+  assert.equal(view.state.selection.$from.parent.textContent, 'cd'); key('Backspace'); assert.equal(look(), '<p>ab</p>|<p>cd</p>|<p>next</p>');
+  at(1); put(); assert.equal(look(), '---|<p>ab</p>|<p>cd</p>|<p>next</p>'); key('Backspace');
+  at(ed.doc.content.size - 1); put(); assert.equal(look(), '<p>ab</p>|<p>cd</p>|<p>next</p>|---|<p></p>');
+  at(ed.doc.content.size - 4); key('Delete'); assert.equal(look(), '<p>ab</p>|<p>cd</p>|<p>next</p>|<p></p>');
+  ed.destroy(); box.remove();
+});

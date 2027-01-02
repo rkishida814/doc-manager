@@ -1,5 +1,5 @@
 // 編集の本体（ProseMirror）。原稿 1 つにつき 1 つ作る
-import { EditorState, EditorView, Plugin, Decoration, DecorationSet, history, undo, redo, keymap, baseKeymap, toggleMark, chainCommands, newlineInCode, createParagraphNear, liftEmptyBlock, splitBlockAs } from './vendor/pm.js';
+import { EditorState, EditorView, TextSelection, Plugin, Decoration, DecorationSet, history, undo, redo, keymap, baseKeymap, toggleMark, chainCommands, newlineInCode, createParagraphNear, liftEmptyBlock, splitBlockAs } from './vendor/pm.js';
 import { schema, parseDoc, fontCSS } from './schema.js';
 import { formatPlugin } from './format.js';
 import { diffPlugin } from './diff.js';
@@ -60,6 +60,32 @@ export const setLevel = (lv) => (state, dispatch) => {
   dispatch?.(tr);
   return true;
 };
+// 改ページをカーソルの位置に入れる。段落の途中なら、そこで段落を分ける。表の中では使えない
+export const insertBreak = (state, dispatch) => {
+  const { tr } = state, hr = schema.nodes.pagebreak.create({ id: newId() });
+  if (!tr.selection.empty && !tr.selection.node) tr.deleteSelection();
+  const { $from, node } = tr.selection;
+  if ($from.depth > 1 || (!node && !$from.parent.isTextblock)) return false;
+  let at = node && !$from.depth ? tr.selection.to : $from.depth ? $from.before(1) : $from.pos;
+  if ($from.depth && $from.parentOffset > 0) {
+    if ($from.parentOffset < $from.parent.content.size) tr.split($from.pos);
+    at = tr.doc.resolve($from.pos).after(1);
+  }
+  tr.insert(at, hr);
+  const next = at + hr.nodeSize;
+  if (!tr.doc.nodeAt(next)) tr.insert(next, schema.nodes.paragraph.create({ id: newId() }));
+  dispatch?.(tr.setSelection(TextSelection.near(tr.doc.resolve(next))).scrollIntoView());
+  return true;
+};
+// 段落の先頭での Backspace、末尾での Delete は、隣の改ページだけを消す
+const eatBreak = (dir) => (state, dispatch) => {
+  const { $from, empty } = state.selection;
+  if (!empty || $from.depth !== 1 || $from.parentOffset !== (dir < 0 ? 0 : $from.parent.content.size)) return false;
+  const pos = dir < 0 ? $from.before(1) : $from.after(1), n = dir < 0 ? state.doc.resolve(pos).nodeBefore : state.doc.nodeAt(pos);
+  if (n?.type.name !== 'pagebreak') return false;
+  dispatch?.(state.tr.delete(dir < 0 ? pos - 1 : pos, dir < 0 ? pos : pos + 1).scrollIntoView());
+  return true;
+};
 // 段落の終わりで改行したとき、次の段落に書式を引き継ぐ
 const enter = chainCommands(newlineInCode, createParagraphNear, liftEmptyBlock, splitBlockAs((n, atEnd) => (atEnd && n.type.name === 'paragraph' ? { type: n.type, attrs: { ...n.attrs, id: null } } : null)));
 
@@ -75,7 +101,7 @@ export class Editor {
       'Mod-z': undo, 'Mod-Shift-z': redo, 'Mod-y': redo, 'Mod-b': toggleMark(M.b), 'Mod-i': toggleMark(M.i), 'Mod-u': toggleMark(M.u),
       'Mod-,': toggleMark(M.sub), 'Mod-.': toggleMark(M.sup),
       'Shift-Enter': (s, d) => { d?.(s.tr.replaceSelectionWith(schema.nodes.br.create()).scrollIntoView()); return true; },
-      Enter: enter, 'Mod-Alt-0': setLevel(null),
+      Enter: enter, 'Mod-Enter': insertBreak, Backspace: eatBreak(-1), Delete: eatBreak(1), 'Mod-Alt-0': setLevel(null),
       ...Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 8, 9].map((k) => [`Mod-Alt-${k}`, (s, d) => { const l = host.format().levels[k - 1]; return l ? setLevel(l.id)(s, d) : false; }])),
       ...host.keys,
     };

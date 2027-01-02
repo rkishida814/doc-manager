@@ -58,7 +58,7 @@ dialog h2 { margin: 0 0 12px; font-size: 16px; }
 .tabs { display: flex; gap: 4px; }
 .status { color: var(--muted); font-size: 12px; margin-left: auto; }
 .stage { flex: 1; min-height: 0; display: flex; position: relative; background: var(--bg); }
-.scroll { flex: 1; min-width: 0; overflow: auto; padding: 36px 20px 45vh; }
+.scroll { flex: 1; min-width: 0; overflow: auto; position: relative; padding: 36px 20px 45vh; }
 .scroll[hidden] { display: none; }
 /* ルーラー（ruler.js） */
 .ruler { position: absolute; z-index: 5; height: 22px; background: #f4f5f7; border-bottom: 1px solid var(--line); overflow: visible; user-select: none; clip-path: inset(0 0 -200vh 0); }
@@ -85,6 +85,11 @@ dialog h2 { margin: 0 0 12px; font-size: 16px; }
 .ProseMirror sub, .ProseMirror sup { font-size: .68em; line-height: 0; }
 .ProseMirror [data-align=left] { --align: left; } .ProseMirror [data-align=center] { --align: center; } .ProseMirror [data-align=right] { --align: right; } .ProseMirror [data-align=justify] { --align: justify; }
 .ProseMirror table { border-collapse: collapse; width: 100%; margin: .5em 0; } .ProseMirror td { border: 1px solid #888; padding: 2px 6px; vertical-align: top; --align: left; --left: 0; --right: 0; --first: 0; --before: 0; --after: 0; --line: 1; }
+.ProseMirror hr[data-page] { border: 0; margin: 0; height: 1.6em; line-height: 1.6em; font-size: calc(9pt * var(--z)); font-family: inherit; text-align: center; color: #6b7280; background: linear-gradient(#9aa1ac, #9aa1ac) 0 50% / 100% 1px no-repeat; cursor: pointer; overflow: visible; }
+.ProseMirror hr[data-page]::after { content: '改ページ'; background: #fff; padding: 0 .8em; } .ProseMirror hr[data-page].ins-block { color: #c00000; }
+/* 行番号（lineno.js） */
+.ProseMirror.numbered > * { content-visibility: visible; }
+.linenos { position: absolute; top: 0; width: 0; color: #6b7280; font-family: "Times New Roman", serif; pointer-events: none; user-select: none; -webkit-user-select: none; } .linenos span { position: absolute; right: 0; transform: translateY(-50%); line-height: 1; }
 .ProseMirror cite { font-style: normal; background: #eef3ff; border-radius: 3px; }
 .ProseMirror .bib .no { display: inline-block; min-width: calc(var(--first) * -1em); text-indent: 0; white-space: pre; }
 .ProseMirror-selectednode { outline: 2px solid #93b4f5; }

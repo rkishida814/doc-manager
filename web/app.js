@@ -2,7 +2,8 @@ import { h, toast, guard, dialog, ask, when, download, keys } from './ui.js';
 import { GitHubStore, LocalStore } from './store.js';
 import { Project, newProjectFiles, NO_MESSAGE } from './project.js';
 import { ALIGNS, CELL, styleOf, eachFormat, refresh } from './format.js';
-import { formatFields, setPicked, levelDialog, moveLevels } from './format-ui.js';
+import { formatFields, setPicked, levelDialog, moveLevels, pageFields } from './format-ui.js';
+import { createLineNumbers } from './lineno.js';
 import { createRuler } from './ruler.js';
 import { createPops } from './pops.js';
 import { Editor, setLevel, levelAt } from './editor.js';
@@ -237,7 +238,7 @@ function show(id) {
     const el = h('div.scroll'), did = (f) => () => { f(); return true; };
     ui.stage.insertBefore(el, ui.grip);
     const e = new Editor(el, S.p.texts.get(id), {
-      library: () => S.p.library, format: () => ({ style: styleOf(meta(id).style), levels: S.p.levels }), editable: () => !S.reader, onChange: () => { keepSpots(id); changed(); },
+      library: () => S.p.library, format: () => ({ style: styleOf(meta(id).style), levels: S.p.levels }), editable: () => !S.reader, onChange: () => { keepSpots(id); S.eds.get(id)?.nos.soon(); changed(); },
       spots: () => (S.p.comments.get(id) || []).filter((c) => c.spot).map((c) => ({ id: c.id, ...c.spot })), onSelect: () => { tocSoon(); ui.ruler.soon(); if (!mouse.down) placeTools(); },
       keys: {
         'Mod-s': did(() => guard(save)()), 'Mod-Shift-e': did(() => guard(insertCite)()), 'Mod-Alt-m': did(() => newComment()),
@@ -247,11 +248,13 @@ function show(id) {
     el.addEventListener('click', clickMark);
     watchCite(el);
     el.addEventListener('scroll', () => { if (tocPick && Date.now() - tocPick.at > 300) tocPick = null; tocSoon(); ui.ruler.soon(); }, { passive: true });
-    if (window.ResizeObserver) new ResizeObserver(() => ui.ruler?.soon()).observe(el);
-    S.eds.set(id, { ed: e, el });
+    const nos = createLineNumbers(el, e.view, () => (S.p && meta(id)?.style?.lineNo) || '');
+    if (window.ResizeObserver) { const ro = new ResizeObserver(() => { ui.ruler?.soon(); nos.soon(); }); ro.observe(el); ro.observe(e.view.dom); }
+    S.eds.set(id, { ed: e, el, nos });
   }
   S.eds.forEach((x, k) => { x.el.hidden = k !== id; });
   applyStyle(S.eds.get(id).el, meta(id).style);
+  S.eds.get(id).nos.soon();
   applyDiff();
   drawTabs();
   drawComments();
@@ -278,7 +281,7 @@ function drawTabs() {
     S.p.removeDoc(d.id);
     if (S.cur === d.id) show(S.p.meta.docs[0].id);
     const x = S.eds.get(d.id);
-    if (x) { x.ed.destroy(); x.el.remove(); S.eds.delete(d.id); }
+    if (x) { x.nos.stop(); x.ed.destroy(); x.el.remove(); S.eds.delete(d.id); }
     drawTabs();
     changed();
   });
@@ -291,7 +294,7 @@ function applyStyle(el, given) {
   el.style.setProperty('--z', S.zoom);
 }
 function restyle() { // 文書全体の書式・レベルを変えたあとの描き直し
-  S.eds.forEach((x, id) => { if (meta(id)) { applyStyle(x.el, meta(id).style); refresh(x.ed.view); } });
+  S.eds.forEach((x, id) => { if (meta(id)) { applyStyle(x.el, meta(id).style); refresh(x.ed.view); x.nos.soon(); } });
   if (S.hist) { applyStyle(S.hist.el, meta().style); refresh(S.hist.ed.view); }
   ui.ruler.soon();
 }
@@ -698,6 +701,7 @@ function setZoom(z) {
   S.zoom = z;
   localStorage.zoom = S.zoom;
   [...S.eds.values(), S.hist].filter(Boolean).forEach((e) => e.el.style.setProperty('--z', S.zoom));
+  S.eds.get(S.cur)?.nos.soon();
   if (was) { const c = v.coordsAtPos(pos); x.el.scrollTop += c.top - was.top; x.el.scrollLeft += c.left - was.left; }
   ui.ruler.soon();
 }
@@ -705,7 +709,7 @@ const formatState = { scope: 'doc' };
 const formatCtx = () => ({ ed, style: () => meta().style, setStyle: (o) => { meta().style = o; restyle(); changed(); }, levels: () => S.p.levels, icon: (k) => icon(ICONS[k]) });
 function formatPanel(box) {
   if (S.hist) return [h('p.note', {}, '過去の版の表示中は変更不可')];
-  return [h('h3', {}, '書式'), formatFields(formatCtx(), formatState, () => box.redraw())];
+  return [h('h3', {}, '書式'), formatFields(formatCtx(), formatState, () => box.redraw()), h('h3', {}, 'ページ'), pageFields(formatCtx(), () => box.redraw())];
 }
 function readPanel() {
   const out = h('small'), r = h('input', { type: 'range', min: 100, max: 1500, step: 20, 'aria-label': '読む速さ', oninput: () => { S.speed = +r.value; localStorage.speed = r.value; draw(); } });
@@ -752,6 +756,7 @@ function placeTools(x, y) {
   const e = ed();
   if (!e || S.reader || S.hist || !(e.view.state.selection.to > e.view.state.selection.from)) { hideTools(); return; }
   const { state } = e.view, { from, to, $from } = state.selection, M = schema.marks;
+  if (state.selection.node?.type.name === 'pagebreak') { hideTools(); return; }
   if (state.selection.node?.type.name === 'cite') { hideTools(); showCite(e.view.nodeDOM(from)); return; } // 引用を選んだときは、文献を出す
   if (x === undefined && ui.tools.classList.contains('on') && document.activeElement?.closest('.tb-para')) return; // 段落の欄に入力している途中では、作り直さない
   if (x !== undefined || !ui.tools.classList.contains('on')) S.more = S.para = false; // 選び直したら、詳細は閉じておく
@@ -860,7 +865,7 @@ function setSide(name) {
   ui.toc.hidden = name !== 'toc';
   ui.side.hidden = name !== 'comments';
   ui.sideTabs.replaceChildren(...[['toc', '目次'], ['comments', 'コメント']].map(([k, t]) => h('button', { class: k === name ? 'on' : '', onclick: () => setSide(k) }, t)),
-    !S.me.trial && h('button.plain', { style: 'margin-left:auto', title: '外部 AI（Antigravity・Claude 等）との MCP 連携', onclick: guard(openMcpDialog) }, 'MCP'),
+    ...(S.me.trial ? [] : [h('button.plain', { style: 'margin-left:auto', title: '外部 AI（Antigravity・Claude 等）との MCP 連携', onclick: guard(openMcpDialog) }, 'MCP')]),
     h('button.plain', { style: S.me.trial ? 'margin-left:auto' : '', title: 'パネルを閉じる', 'aria-label': 'パネルを閉じる', onclick: () => setSide('') }, '×'));
   ui.stage.classList.toggle('show-comments', name === 'comments');
   pops.toggle('comment', name === 'comments');

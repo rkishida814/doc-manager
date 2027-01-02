@@ -1,5 +1,6 @@
 // 段落書式のパネルと、レイアウトレベルの設定
-import { h, dialog, ask } from './ui.js';
+import { h, dialog, ask, keys } from './ui.js';
+import { insertBreak } from './editor.js';
 import { newId, levelOfBlock, splitBlocks } from '../src/core/blocks.js';
 import { schema, LATIN, JAPANESE } from './schema.js';
 import { ALIGNS, CELL, styleOf, eachFormat, hasFmt, sectionsAt, levelStyle, parseFmt, strFmt, ownOf, cleanFmt, diffFmt } from './format.js';
@@ -20,6 +21,15 @@ function pickedOf(ctx) {
 }
 function setOwn(tr, picked, v) {
   for (const { n, pos, inherit } of picked) { const { align = null, ...fmt } = diffFmt({ ...ownOf(n), ...v }, inherit); tr.setNodeMarkup(pos, null, { ...n.attrs, align, fmt: strFmt(fmt) }); }
+}
+// 文書ごとのページの設定：改ページの挿入と行番号
+export const LINE_NO = [['', 'なし'], ['page', 'ページごと'], ['all', '通し番号']];
+export function pageFields(ctx, redraw) {
+  const now = ctx.style()?.lineNo || '', { view } = ctx.ed();
+  return [
+    h('label.line', {}, '行番号', pick(now, LINE_NO, (v) => { const { lineNo, ...s } = ctx.style() || {}; ctx.setStyle(v ? { ...s, lineNo: v } : s); redraw(); }, '行番号')),
+    h('div.row', {}, h('button', { disabled: !insertBreak(view.state), title: keys('カーソルの位置に挿入（⌘Enter）。削除は、改ページの線をクリックして Delete'), onclick: () => { insertBreak(view.state, view.dispatch); view.focus(); } }, '改ページを挿入')),
+  ];
 }
 // 選択中の段落に、個別の書式を付ける
 export function setPicked(ctx, o) {

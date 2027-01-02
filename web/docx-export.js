@@ -109,6 +109,7 @@ export function docxParts(doc, { style: given, levels = DEFAULT_LEVELS, library,
     if (n.type.name === 'paragraph') body += para(n, e, style);
     else if (n.type.name === 'heading') body += para(n, e, { ...style, ...levelStyle(levels, n.attrs.lv) }, styleId(n.attrs.lv));
     else if (n.type.name === 'table') body += table(n);
+    else if (n.type.name === 'pagebreak') body += `<w:p><w:pPr>${PLAIN}</w:pPr><w:r><w:br w:type="page"/></w:r></w:p>`; // 段落の設定（pageBreakBefore）にすると、Word で段落の左に黒い四角が出る
     else if (n.type.name === 'bibliography' && !bib) {
       bib = true;
       const ind = layout({ ...diffFmt(e, style), left: e.left, right: e.right, first: e.first, align: e.align }, e, style.size), ps = [...order].map(([id, k]) => `<w:p><w:pPr>${ind}</w:pPr><w:r><w:t xml:space="preserve">[${k}]</w:t><w:tab/><w:t xml:space="preserve">${esc(refText(library.get(id)))}</w:t></w:r></w:p>`).join('');
@@ -124,7 +125,7 @@ export function docxParts(doc, { style: given, levels = DEFAULT_LEVELS, library,
   };
   const head = levels.filter((l) => l.id === 't').map((l) => headStyle('Title', 'Title', l, 0)).join('') + names.slice(0, 9).map((l, i2) => headStyle(`Heading${i2 + 1}`, `heading ${i2 + 1}`, l, i2 + 1)).join('');
   const files = {
-    'word/document.xml': `${X}<w:document ${NS}><w:body>${body}<w:sectPr><w:footerReference w:type="default" r:id="rIdF"/><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr></w:body></w:document>`,
+    'word/document.xml': `${X}<w:document ${NS}><w:body>${body}<w:sectPr><w:footerReference w:type="default" r:id="rIdF"/><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/>${style.lineNo ? `<w:lnNumType w:countBy="1" w:restart="${style.lineNo === 'page' ? 'newPage' : 'continuous'}"/>` : ''}</w:sectPr></w:body></w:document>`,
     'word/styles.xml': `${X}<w:styles ${NS}><w:docDefaults><w:rPrDefault><w:rPr>${fonts(style.latin, style.ja)}${sz(style.size)}<w:lang w:val="en-US" w:eastAsia="ja-JP"/></w:rPr></w:rPrDefault><w:pPrDefault/></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/><w:pPr>${layout(style, style, style.size)}</w:pPr></w:style>${head}<w:style w:type="character" w:styleId="CommentReference"><w:name w:val="annotation reference"/><w:rPr><w:sz w:val="16"/></w:rPr></w:style></w:styles>`,
     'word/footer1.xml': `${X}<w:ftr ${NS}><w:p><w:pPr>${layout(CELL, { ...CELL, align: 'center' }, style.size)}</w:pPr><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> PAGE </w:instrText></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p></w:ftr>`,
   };
